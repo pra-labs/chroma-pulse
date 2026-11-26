@@ -208,6 +208,7 @@ class ColorEngine:
 
         data = await asyncio.to_thread(self._download_sync, artwork_url)
         self._image_bytes_cache[track_id] = data
+        self._cache_dir.mkdir(parents=True, exist_ok=True)
         await asyncio.to_thread(disk_path.write_bytes, data)
         return data
 

@@ -154,7 +154,7 @@ async function ensureBackendRunning() {
       : path.join(os.homedir(), ".local", "bin", "melk"),
   };
   if (app.isPackaged) {
-    env.CHROMA_CACHE_DIR = path.join(app.getPath("userData"), "cache");
+    env.CHROMA_CACHE_DIR = path.join(app.getPath("userData"), "chroma-cache");
   }
 
   backendProcess = spawn(
