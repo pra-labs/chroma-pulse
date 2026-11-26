@@ -134,9 +134,16 @@ def _extract_raw_swatches(image_bytes: bytes) -> list[tuple[int, int, int]]:
 
     # Greedily select 3 secondary accents balancing frequency and color separation.
     while len(chosen) < 4 and remaining:
-        best_idx = 0
+        min_sep_sq = 9000 if len(chosen) == 1 else 3600
+        eligible = [
+            (i, candidate)
+            for i, candidate in enumerate(remaining)
+            if min(_color_distance_sq(candidate, c) for c in chosen) >= min_sep_sq
+        ]
+        pool = eligible if eligible else list(enumerate(remaining))
+        best_idx = pool[0][0]
         best_score = -1.0
-        for i, candidate in enumerate(remaining):
+        for i, candidate in pool:
             min_dist = min(_color_distance_sq(candidate, c) for c in chosen)
             # Favor distinct hues while still respecting earlier (more frequent) clusters.
             freq_weight = 1.0 / (1.0 + i * 0.35)
