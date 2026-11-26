@@ -9,6 +9,7 @@ const {
 const { spawn } = require("child_process");
 const fs = require("fs");
 const http = require("http");
+const os = require("os");
 const path = require("path");
 
 const API_BASE = "http://127.0.0.1:8765";
@@ -19,6 +20,60 @@ let mainWindow = null;
 let tray = null;
 let backendProcess = null;
 let isQuitting = false;
+let boundsSaveTimer = null;
+
+const DEFAULT_BOUNDS = { width: 1280, height: 820 };
+
+function getWindowBoundsPath() {
+  return path.join(app.getPath("userData"), "window-bounds.json");
+}
+
+function loadWindowBounds() {
+  try {
+    const raw = fs.readFileSync(getWindowBoundsPath(), "utf8");
+    const parsed = JSON.parse(raw);
+    const bounds = {
+      width:
+        typeof parsed.width === "number" && parsed.width >= 680
+          ? parsed.width
+          : DEFAULT_BOUNDS.width,
+      height:
+        typeof parsed.height === "number" && parsed.height >= 540
+          ? parsed.height
+          : DEFAULT_BOUNDS.height,
+    };
+    if (Number.isFinite(parsed.x) && Number.isFinite(parsed.y)) {
+      bounds.x = parsed.x;
+      bounds.y = parsed.y;
+    }
+    return bounds;
+  } catch {
+    return { ...DEFAULT_BOUNDS };
+  }
+}
+
+function saveWindowBoundsNow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    return;
+  }
+  try {
+    const bounds = mainWindow.getBounds();
+    fs.mkdirSync(app.getPath("userData"), { recursive: true });
+    fs.writeFileSync(getWindowBoundsPath(), JSON.stringify(bounds, null, 2), "utf8");
+  } catch (err) {
+    console.error("Failed to save window bounds:", err);
+  }
+}
+
+function scheduleSaveWindowBounds() {
+  if (boundsSaveTimer) {
+    clearTimeout(boundsSaveTimer);
+  }
+  boundsSaveTimer = setTimeout(() => {
+    boundsSaveTimer = null;
+    saveWindowBoundsNow();
+  }, 250);
+}
 
 function checkBackendStatus(timeoutMs = 1000) {
   return new Promise((resolve) => {
@@ -39,7 +94,8 @@ function checkBackendStatus(timeoutMs = 1000) {
 function resolvePythonExecutable(repoRoot) {
   const candidates = [
     path.join(repoRoot, ".venv", "bin", "python"),
-    path.join(repoRoot, "backend", ".venv", "bin", "python"),
+    path.join(app.getPath("userData"), "venv", "bin", "python"),
+    "/Users/abhipro/Developer/Github/chroma-pulse/.venv/bin/python",
   ];
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) {
@@ -57,14 +113,25 @@ async function ensureBackendRunning() {
 
   const repoRoot = path.resolve(__dirname, "..");
   const pythonBin = resolvePythonExecutable(repoRoot);
+  const backendCwd = app.isPackaged ? process.resourcesPath : repoRoot;
+  const env = {
+    ...process.env,
+    MELK_BIN_PATH: app.isPackaged
+      ? path.join(process.resourcesPath, "melk")
+      : path.join(os.homedir(), ".local", "bin", "melk"),
+  };
+  if (app.isPackaged) {
+    env.CHROMA_CACHE_DIR = path.join(app.getPath("userData"), "cache");
+  }
 
   backendProcess = spawn(
     pythonBin,
     ["-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", "8765"],
     {
-      cwd: repoRoot,
+      cwd: backendCwd,
+      env,
       stdio: "ignore",
-      detached: false,
+      detached: true,
     }
   );
 
@@ -87,10 +154,15 @@ function stopBackend() {
   }
 
   const proc = backendProcess;
+  const pid = proc.pid;
   backendProcess = null;
 
+  if (!pid) {
+    return;
+  }
+
   try {
-    proc.kill("SIGTERM");
+    process.kill(-pid, "SIGTERM");
   } catch {
     return;
   }
@@ -98,9 +170,9 @@ function stopBackend() {
   const forceTimer = setTimeout(() => {
     if (proc.exitCode === null && !proc.killed) {
       try {
-        proc.kill("SIGKILL");
+        process.kill(-pid, "SIGKILL");
       } catch {
-        // Process already exited
+        // Process group already exited
       }
     }
   }, 2000);
@@ -108,11 +180,11 @@ function stopBackend() {
 }
 
 function createWindow() {
+  const bounds = loadWindowBounds();
   mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 820,
-    minWidth: 900,
-    minHeight: 620,
+    ...bounds,
+    minWidth: 680,
+    minHeight: 540,
     titleBarStyle: "hiddenInset",
     trafficLightPosition: { x: 16, y: 16 },
     vibrancy: "under-window",
@@ -126,7 +198,16 @@ function createWindow() {
 
   mainWindow.loadURL(API_BASE);
 
+  mainWindow.on("resize", scheduleSaveWindowBounds);
+  mainWindow.on("move", scheduleSaveWindowBounds);
+
   mainWindow.on("close", (event) => {
+    if (boundsSaveTimer) {
+      clearTimeout(boundsSaveTimer);
+      boundsSaveTimer = null;
+    }
+    saveWindowBoundsNow();
+
     if (!isQuitting && process.platform === "darwin") {
       event.preventDefault();
       mainWindow.hide();
@@ -171,8 +252,19 @@ async function postControl(payload) {
 }
 
 function createTray() {
-  tray = new Tray(nativeImage.createEmpty());
-  tray.setTitle("ChromaPulse");
+  const trayIconPath = path.join(__dirname, "assets", "trayTemplate.png");
+  let trayIcon = nativeImage.createEmpty();
+  if (fs.existsSync(trayIconPath)) {
+    const loaded = nativeImage.createFromPath(trayIconPath);
+    if (!loaded.isEmpty()) {
+      loaded.setTemplateImage(true);
+      trayIcon = loaded;
+    }
+  }
+  tray = new Tray(trayIcon);
+  if (trayIcon.isEmpty()) {
+    tray.setTitle("ChromaPulse");
+  }
   tray.setToolTip("ChromaPulse");
 
   const contextMenu = Menu.buildFromTemplate([

@@ -5,3 +5,4 @@ desktop/node_modules/
 desktop/dist/
 .DS_Store
 *.pyc
+ble-bridge/melk

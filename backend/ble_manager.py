@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from typing import Awaitable, Callable, Literal, Optional
 
 logger = logging.getLogger(__name__)
 
 BleStatus = Literal["connected", "reconnecting", "disconnected"]
-MELK_BIN = "/Users/abhipro/.local/bin/melk"
+MELK_BIN = os.environ.get("MELK_BIN_PATH") or "/Users/abhipro/.local/bin/melk"
 
 
 def parse_ble_status(line: str) -> Optional[BleStatus]:
@@ -32,9 +33,9 @@ class BLEManager:
     def __init__(
         self,
         on_status_change: Optional[Callable[[BleStatus], Awaitable[None]]] = None,
-        melk_path: str = MELK_BIN,
+        melk_path: Optional[str] = None,
     ) -> None:
-        self._melk_path = melk_path
+        self._melk_path = melk_path or os.environ.get("MELK_BIN_PATH") or MELK_BIN
         self._on_status_change = on_status_change
         self._status: BleStatus = "disconnected"
         self._proc: Optional[asyncio.subprocess.Process] = None

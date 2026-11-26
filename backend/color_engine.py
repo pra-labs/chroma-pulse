@@ -7,6 +7,7 @@ import colorsys
 import hashlib
 import io
 import logging
+import os
 import re
 import urllib.request
 from pathlib import Path
@@ -16,7 +17,12 @@ from PIL import Image
 
 logger = logging.getLogger(__name__)
 
-CACHE_DIR = Path(__file__).resolve().parent / ".cache" / "art"
+_env_cache_dir = os.environ.get("CHROMA_CACHE_DIR", "").strip()
+CACHE_DIR = (
+    Path(_env_cache_dir) / "art"
+    if _env_cache_dir
+    else Path(__file__).resolve().parent / ".cache" / "art"
+)
 DEFAULT_PALETTE: list[tuple[int, int, int]] = [
     (255, 64, 129),
     (64, 196, 255),

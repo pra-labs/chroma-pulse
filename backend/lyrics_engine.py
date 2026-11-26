@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
 import re
 import urllib.error
 import urllib.parse
@@ -15,7 +16,12 @@ from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
-CACHE_DIR = Path(__file__).resolve().parent / ".cache" / "lyrics"
+_env_cache_dir = os.environ.get("CHROMA_CACHE_DIR", "").strip()
+CACHE_DIR = (
+    Path(_env_cache_dir) / "lyrics"
+    if _env_cache_dir
+    else Path(__file__).resolve().parent / ".cache" / "lyrics"
+)
 USER_AGENT = "chroma-pulse/1.0 (https://github.com/pra-labs/chroma-pulse)"
 LRCLIB_GET_URL = "https://lrclib.net/api/get"
 LRCLIB_SEARCH_URL = "https://lrclib.net/api/search"

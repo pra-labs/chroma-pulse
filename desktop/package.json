@@ -14,13 +14,39 @@
   },
   "build": {
     "appId": "com.pralabs.chromapulse",
+    "productName": "ChromaPulse",
+    "icon": "assets/icon.icns",
     "mac": {
+      "category": "public.app-category.music",
       "target": [
-        "dmg",
-        "dir"
+        "dir",
+        "dmg"
       ],
-      "category": "public.app-category.music"
+      "extendInfo": {
+        "NSBluetoothAlwaysUsageDescription": "ChromaPulse connects to your MELK-OA10 neon rope light over Bluetooth Low Energy.",
+        "NSAppleEventsUsageDescription": "ChromaPulse reads the currently playing track and playback position from Spotify Desktop."
+      }
     },
+    "extraResources": [
+      {
+        "from": "../backend",
+        "to": "backend",
+        "filter": [
+          "**/*",
+          "!.cache/**",
+          "!__pycache__/**",
+          "!*.pyc"
+        ]
+      },
+      {
+        "from": "../frontend",
+        "to": "frontend"
+      },
+      {
+        "from": "../ble-bridge/melk",
+        "to": "melk"
+      }
+    ],
     "directories": {
       "output": "dist"
     }

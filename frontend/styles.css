@@ -152,7 +152,7 @@ input:focus-visible,
 }
 
 .app-shell.is-electron {
-  padding-top: 32px;
+  padding-top: 34px;
 }
 
 .top-bar {
@@ -426,28 +426,140 @@ input:focus-visible,
 
 @media (max-width: 1040px) {
   .top-bar {
+    justify-content: space-between;
     gap: 10px;
   }
   .verci-toolbar {
     order: 3;
     width: 100%;
-    justify-content: flex-start;
+    justify-content: center;
   }
 }
 
 @media (max-width: 960px) {
   .app-shell {
-    padding: 14px 16px 28px;
+    padding: 14px 16px 24px;
+  }
+
+  .app-shell.is-electron {
+    padding-top: 34px;
+  }
+
+  .top-bar {
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+
+  .verci-toolbar {
+    gap: 6px;
+    justify-content: center;
+  }
+
+  .pill-group {
+    padding: 2px;
+    gap: 1px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .pill-btn,
+  .pill-icon-btn,
+  .pill-reset-btn {
+    padding: 4px 8px;
+    font-size: 0.7rem;
+  }
+
+  .pill-icon-btn {
+    padding: 4px 7px;
+    font-size: 0.8rem;
+  }
+
+  .pill-readout {
+    padding: 3px 5px;
+    min-width: 38px;
+    font-size: 0.68rem;
+  }
+
+  .ble-pill,
+  .zen-btn {
+    padding: 5px 10px;
+    font-size: 0.72rem;
   }
 
   .stage-grid {
     grid-template-columns: minmax(0, 1fr);
-    gap: 28px;
+    gap: 20px;
     align-items: start;
   }
 
+  .left-column {
+    gap: 14px;
+    width: 100%;
+  }
+
+  .track-hero {
+    flex-direction: row;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .artwork-frame {
+    width: clamp(112px, 20vw, 160px);
+    max-width: 160px;
+    flex-shrink: 0;
+    border-radius: 14px;
+  }
+
+  .track-title {
+    font-size: 1.2rem;
+  }
+
+  .progress-wrap {
+    margin-top: 10px;
+  }
+
+  .swatch-pill {
+    padding: 0 8px;
+    height: 34px;
+  }
+
   .lyrics-stage {
-    height: 60dvh;
+    height: clamp(320px, 54dvh, 560px);
+    min-height: 320px;
+  }
+
+  .lyrics-scroller {
+    padding: 20vh 10px;
+  }
+
+  .app-shell[data-zen="true"] .lyrics-stage {
+    height: calc(100dvh - 130px);
+    min-height: 360px;
+  }
+}
+
+@media (min-width: 1600px) {
+  .app-shell {
+    max-width: 1520px;
+    padding: 22px 40px 28px;
+  }
+
+  .app-shell.is-electron {
+    padding-top: 34px;
+  }
+
+  .stage-grid {
+    grid-template-columns: minmax(340px, 410px) minmax(0, 1fr);
+    gap: 56px;
+  }
+
+  .lyrics-container {
+    max-width: 820px;
+  }
+
+  .app-shell[data-zen="true"] .lyrics-container {
+    max-width: 900px;
+    margin: 0 auto;
   }
 }
 
@@ -1135,6 +1247,8 @@ input[type="color"].native-color-input::-webkit-color-swatch {
    ========================================================================== */
 .lyrics-stage {
   position: relative;
+  min-width: 0;
+  width: 100%;
   height: calc(100dvh - 110px);
   min-height: 360px;
   display: flex;
@@ -1158,9 +1272,10 @@ input[type="color"].native-color-input::-webkit-color-swatch {
 .lyrics-scroller {
   flex: 1;
   overflow-y: auto;
+  overflow-x: hidden;
   scrollbar-width: none;
   -ms-overflow-style: none;
-  padding: 36vh 12px;
+  padding: 36vh 14px;
 }
 
 .lyrics-scroller::-webkit-scrollbar {
@@ -1171,13 +1286,17 @@ input[type="color"].native-color-input::-webkit-color-swatch {
   display: flex;
   flex-direction: column;
   gap: 24px;
+  min-width: 0;
 }
 
 .lyric-line {
   margin: 0;
   padding: 4px 0;
+  max-width: 100%;
+  overflow-wrap: break-word;
+  word-break: break-word;
   font-family: var(--lyric-font);
-  font-size: calc(clamp(1.55rem, 2.75vw, 2.45rem) * var(--lyric-scale));
+  font-size: calc(clamp(1.3rem, 2.5vw, 2.4rem) * var(--lyric-scale));
   font-weight: 700;
   line-height: 1.28;
   letter-spacing: -0.025em;
@@ -1215,6 +1334,9 @@ input[type="color"].native-color-input::-webkit-color-swatch {
 /* Word-by-word illumination (Kinetic + Messages) */
 .lyric-word {
   display: inline-block;
+  max-width: 100%;
+  overflow-wrap: break-word;
+  word-break: break-word;
   color: inherit;
   transition:
     color 180ms ease,
@@ -1256,7 +1378,7 @@ input[type="color"].native-color-input::-webkit-color-swatch {
   align-items: baseline;
   gap: 14px;
   font-family: "JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: calc(clamp(1.05rem, 1.85vw, 1.5rem) * var(--lyric-scale));
+  font-size: calc(clamp(0.95rem, 1.75vw, 1.45rem) * var(--lyric-scale));
   font-weight: 500;
   letter-spacing: -0.01em;
   line-height: 1.5;
@@ -1340,7 +1462,7 @@ input[type="color"].native-color-input::-webkit-color-swatch {
 
 .app-shell[data-lyric-style="constellation"] .lyric-line {
   position: relative;
-  font-size: calc(clamp(1.15rem, 1.9vw, 1.65rem) * var(--lyric-scale));
+  font-size: calc(clamp(1.05rem, 1.85vw, 1.6rem) * var(--lyric-scale));
   font-weight: 600;
   filter: blur(0.6px);
   transform: scale(0.97);
@@ -1443,7 +1565,7 @@ input[type="color"].native-color-input::-webkit-color-swatch {
   display: flex;
   justify-content: flex-start;
   filter: none;
-  font-size: calc(clamp(1.1rem, 1.85vw, 1.5rem) * var(--lyric-scale));
+  font-size: calc(clamp(1rem, 1.75vw, 1.45rem) * var(--lyric-scale));
   font-weight: 600;
   line-height: 1.38;
   transform: translate3d(0, 8px, 0) scale(0.97);
@@ -1467,6 +1589,8 @@ input[type="color"].native-color-input::-webkit-color-swatch {
 .msg-bubble {
   display: inline-block;
   max-width: min(82%, 620px);
+  overflow-wrap: break-word;
+  word-break: break-word;
   padding: 12px 18px;
   border-radius: 20px 20px 20px 6px;
   background: rgba(255, 255, 255, 0.06);
@@ -1504,7 +1628,7 @@ input[type="color"].native-color-input::-webkit-color-swatch {
   filter: none;
   transform: none;
   cursor: default;
-  font-size: calc(clamp(1.2rem, 2vw, 1.7rem) * var(--lyric-scale));
+  font-size: calc(clamp(1.1rem, 1.9vw, 1.65rem) * var(--lyric-scale));
   font-weight: 600;
 }
 
