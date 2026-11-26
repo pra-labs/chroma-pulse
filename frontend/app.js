@@ -1,4 +1,10 @@
 (() => {
+  const VALID_STYLES = new Set(["kinetic", "codestyle", "constellation", "messages"]);
+  const VALID_FONTS = new Set(["sans", "serif", "mono"]);
+  const VALID_AESTHETICS = new Set(["album", "white"]);
+  const VALID_MOTIONS = new Set(["static", "gradient_drift", "beat_sync"]);
+  const VALID_SWATCH_TARGETS = new Set(["primary", "secondary"]);
+
   const els = {
     appShell: document.getElementById("app-shell"),
     backdropArt: document.getElementById("backdrop-art"),
@@ -19,6 +25,7 @@
     timeDuration: document.getElementById("time-duration"),
     activeHexPill: document.getElementById("active-hex-pill"),
     swatchGrid: document.getElementById("swatch-grid"),
+    swatchTargetBtns: Array.from(document.querySelectorAll("[data-swatch-target]")),
     dockToggleBtn: document.getElementById("dock-toggle-btn"),
     dockBody: document.getElementById("dock-body"),
     dockSummary: document.getElementById("dock-summary"),
@@ -31,26 +38,89 @@
     brightnessValue: document.getElementById("brightness-value"),
     saturationSlider: document.getElementById("saturation-slider"),
     saturationValue: document.getElementById("saturation-value"),
+    motionBtns: Array.from(document.querySelectorAll("[data-motion-choice]")),
+    motionQuickPill: document.getElementById("motion-quick-pill"),
+    driftSpeedSlider: document.getElementById("drift-speed-slider"),
+    driftSpeedValue: document.getElementById("drift-speed-value"),
     customColorInput: document.getElementById("custom-color-input"),
     customColorHex: document.getElementById("custom-color-hex"),
     errorBanner: document.getElementById("error-banner"),
     lyricsScroller: document.getElementById("lyrics-scroller"),
     lyricsContainer: document.getElementById("lyrics-container"),
+    // Verci toolbar controls
+    styleBtns: Array.from(document.querySelectorAll("[data-style-choice]")),
+    fontBtns: Array.from(document.querySelectorAll("[data-font-choice]")),
+    aestheticBtns: Array.from(document.querySelectorAll("[data-aesthetic-choice]")),
+    sizeDecBtn: document.getElementById("size-dec-btn"),
+    sizeIncBtn: document.getElementById("size-inc-btn"),
+    sizeValue: document.getElementById("size-value"),
+    nudgeBackBtn: document.getElementById("nudge-back-btn"),
+    nudgeResetBtn: document.getElementById("nudge-reset-btn"),
+    nudgeFwdBtn: document.getElementById("nudge-fwd-btn"),
+    // Zen hardware pill controls
+    zenHwPill: document.getElementById("zen-hardware-pill"),
+    zenHwToggle: document.getElementById("zen-hw-toggle"),
+    zenHwPopover: document.getElementById("zen-hw-popover"),
+    zenOutputOrb: document.getElementById("zen-output-orb"),
+    zenHwSummary: document.getElementById("zen-hw-summary"),
+    zenPowerBtn: document.getElementById("zen-power-btn"),
+    zenPowerLabel: document.getElementById("zen-power-label"),
+    zenAutoSyncBtn: document.getElementById("zen-auto-sync-btn"),
+    zenBrightnessSlider: document.getElementById("zen-brightness-slider"),
+    zenBrightnessValue: document.getElementById("zen-brightness-value"),
   };
 
   let currentState = null;
   let lastPaletteKey = "";
   let lastLyricsKey = "";
   let currentLyricsMeta = { synced: false, status: "not_found", lines: [] };
-  let lyricLineNodes = [];
+  let lyricLineEntries = [];
   let activeLineIndex = -1;
   let lastProgressSec = -1;
+
+  let lyricStyle = "kinetic";
+  let lyricOffsetMs = 0;
+  let lyricScalePct = loadSavedScale();
+  let lyricFont = loadSavedChoice("melk_lyric_font", VALID_FONTS, "sans");
+  let aestheticMode = loadSavedChoice("melk_aesthetic", VALID_AESTHETICS, "album");
+  let swatchTarget = "primary";
 
   const dragging = {
     brightness: false,
     saturation: false,
+    driftSpeed: false,
     color: false,
   };
+
+  function loadSavedScale() {
+    try {
+      const raw = Number(localStorage.getItem("melk_lyric_scale"));
+      if (Number.isFinite(raw) && raw >= 80 && raw <= 140) {
+        return Math.round(raw / 10) * 10;
+      }
+    } catch (_) {
+      // Ignore storage errors
+    }
+    return 100;
+  }
+
+  function loadSavedChoice(key, validSet, fallback) {
+    try {
+      const val = localStorage.getItem(key);
+      if (val && validSet.has(val)) return val;
+    } catch (_) {
+      // Ignore storage errors
+    }
+    return fallback;
+  }
+
+  function saveChoice(key, val) {
+    try {
+      localStorage.setItem(key, String(val));
+    } catch (_) {
+      // Ignore storage errors
+    }
+  }
 
   function debounce(fn, delayMs) {
     let timerId = null;
@@ -82,6 +152,13 @@
     const min = Math.floor(totalSec / 60);
     const sec = totalSec % 60;
     return `${min}:${String(sec).padStart(2, "0")}`;
+  }
+
+  function formatOffsetMs(ms) {
+    const sec = (typeof ms === "number" && Number.isFinite(ms) ? ms : 0) / 1000;
+    if (Math.abs(sec) < 0.05) return "0.0s";
+    const sign = sec > 0 ? "+" : "";
+    return `${sign}${sec.toFixed(1)}s`;
   }
 
   function showError(message) {
@@ -118,10 +195,133 @@
     sendControl({ saturation_boost: Number((val / 100).toFixed(2)) });
   }, 120);
 
+  const debouncedDriftSpeed = debounce((val) => {
+    sendControl({ drift_speed_ms: val });
+  }, 120);
+
   const debouncedColor = debounce((hex) => {
     sendControl({ color: hex.toUpperCase() });
   }, 120);
 
+  function clampDriftSpeedMs(ms) {
+    const raw = typeof ms === "number" && Number.isFinite(ms) ? ms : 6000;
+    return Math.max(2000, Math.min(12000, Math.round(raw / 250) * 250));
+  }
+
+  function formatDriftSpeedMs(ms) {
+    return `${(clampDriftSpeedMs(ms) / 1000).toFixed(1)}s`;
+  }
+
+  function applySwatchTarget(target) {
+    const next = VALID_SWATCH_TARGETS.has(target) ? target : "primary";
+    swatchTarget = next;
+    els.swatchTargetBtns.forEach((btn) => {
+      const active = btn.dataset.swatchTarget === next;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+  }
+
+  const MOTION_LABELS = {
+    static: "Static",
+    gradient_drift: "2-Color Drift",
+    beat_sync: "Beat Sync",
+  };
+  const MOTION_CYCLE = ["gradient_drift", "beat_sync", "static"];
+
+  function applyLightMotion(motion) {
+    const next = VALID_MOTIONS.has(motion) ? motion : "gradient_drift";
+    if (els.motionQuickPill) {
+    els.motionQuickPill.addEventListener("click", () => {
+      const cur = (currentState && currentState.light_motion) || "gradient_drift";
+      const idx = MOTION_CYCLE.indexOf(cur);
+      const next = MOTION_CYCLE[(idx + 1) % MOTION_CYCLE.length];
+      applyLightMotion(next);
+      if (currentState) {
+        currentState.light_motion = next;
+      }
+      sendControl({ light_motion: next });
+    });
+  }
+
+  els.motionBtns.forEach((btn) => {
+      const active = btn.dataset.motionChoice === next;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+    if (els.motionQuickPill) {
+      els.motionQuickPill.textContent = MOTION_LABELS[next] || "2-Color Drift";
+    }
+  }
+
+  // ==========================================================================
+  // Verci Stage Controls (Style, Font, Size, Aesthetic, Timing Offset)
+  // ==========================================================================
+  function applyFont(font) {
+    const next = VALID_FONTS.has(font) ? font : "sans";
+    lyricFont = next;
+    els.appShell.dataset.lyricFont = next;
+    saveChoice("melk_lyric_font", next);
+    els.fontBtns.forEach((btn) => {
+      const active = btn.dataset.fontChoice === next;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+    if (lyricStyle === "constellation") {
+      requestAnimationFrame(measureAllConstellations);
+    }
+  }
+
+  function applyScale(pct) {
+    const clamped = Math.max(80, Math.min(140, Math.round(pct / 10) * 10));
+    lyricScalePct = clamped;
+    document.documentElement.style.setProperty("--lyric-scale", String(clamped / 100));
+    els.sizeValue.textContent = `${clamped}%`;
+    saveChoice("melk_lyric_scale", clamped);
+    if (lyricStyle === "constellation") {
+      requestAnimationFrame(measureAllConstellations);
+    }
+  }
+
+  function applyAesthetic(mode) {
+    const next = VALID_AESTHETICS.has(mode) ? mode : "album";
+    aestheticMode = next;
+    els.appShell.dataset.aesthetic = next;
+    saveChoice("melk_aesthetic", next);
+    els.aestheticBtns.forEach((btn) => {
+      const active = btn.dataset.aestheticChoice === next;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+  }
+
+  function applyOffsetReadout(offsetMs) {
+    lyricOffsetMs = typeof offsetMs === "number" && Number.isFinite(offsetMs) ? Math.round(offsetMs) : 0;
+    els.nudgeResetBtn.textContent = formatOffsetMs(lyricOffsetMs);
+    els.nudgeResetBtn.classList.toggle("is-offset", lyricOffsetMs !== 0);
+  }
+
+  function applyLyricStyle(style) {
+    const next = VALID_STYLES.has(style) ? style : "kinetic";
+    const changed = next !== lyricStyle;
+    lyricStyle = next;
+    els.appShell.dataset.lyricStyle = next;
+    els.styleBtns.forEach((btn) => {
+      const active = btn.dataset.styleChoice === next;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+    if (changed) {
+      lastLyricsKey = "";
+      if (currentState) {
+        renderLyrics(currentState.lyrics, currentState.track);
+      }
+    }
+  }
+
+  // ==========================================================================
+  // Hardware & Track Renderers
+  // ==========================================================================
   function renderAmbient(hex, rgb, power) {
     const safeHex = /^#[0-9a-fA-F]{6}$/.test(hex || "") ? hex.toUpperCase() : "#FFA050";
     const [r, g, b] = Array.isArray(rgb) && rgb.length === 3 ? rgb : hexToRgb(safeHex);
@@ -135,11 +335,13 @@
     ].join(", ");
     els.ambientBackdrop.classList.toggle("is-off", !power);
 
-    els.outputOrb.style.backgroundColor = safeHex;
-    els.outputOrb.style.boxShadow = power
-      ? `0 0 14px rgba(${r}, ${g}, ${b}, 0.65)`
-      : "none";
-    els.outputOrb.classList.toggle("is-off", !power);
+    const orbShadow = power ? `0 0 14px rgba(${r}, ${g}, ${b}, 0.65)` : "none";
+    [els.outputOrb, els.zenOutputOrb].forEach((orb) => {
+      if (!orb) return;
+      orb.style.backgroundColor = safeHex;
+      orb.style.boxShadow = orbShadow;
+      orb.classList.toggle("is-off", !power);
+    });
 
     els.activeHexPill.textContent = safeHex;
     els.outputRgb.textContent = `RGB(${r}, ${g}, ${b})`;
@@ -197,11 +399,12 @@
     els.timeDuration.textContent = hasTrack && durationMs > 0 ? formatMs(durationMs) : "0:00";
   }
 
-  function renderPalette(palette, selectedIndex) {
+  function renderPalette(palette, selectedIndex, secondaryIndex) {
     const items = Array.isArray(palette) && palette.length > 0 ? palette.slice(0, 4) : [];
     const paletteKey = JSON.stringify({
       hexes: items.map((s) => (s.hex || "").toUpperCase()),
       selectedIndex,
+      secondaryIndex,
     });
     if (paletteKey === lastPaletteKey) return;
     lastPaletteKey = paletteKey;
@@ -220,13 +423,22 @@
 
     items.forEach((swatch, index) => {
       const hex = (swatch.hex || "#000000").toUpperCase();
-      const isSelected = selectedIndex === index;
+      const isPrimary = selectedIndex === index;
+      const isSecondary = secondaryIndex === index;
 
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = `swatch-pill mono${isSelected ? " is-selected" : ""}`;
-      btn.setAttribute("aria-pressed", String(isSelected));
-      btn.setAttribute("aria-label", `Select palette color ${hex}`);
+      const classes = ["swatch-pill", "mono"];
+      if (isPrimary) classes.push("is-selected", "is-primary");
+      if (isSecondary) classes.push("is-secondary");
+      btn.className = classes.join(" ");
+      btn.setAttribute("aria-pressed", String(isPrimary || isSecondary));
+
+      const roleParts = [];
+      if (isPrimary) roleParts.push("Primary");
+      if (isSecondary) roleParts.push("Secondary");
+      const roleSuffix = roleParts.length > 0 ? ` (${roleParts.join(" & ")})` : "";
+      btn.setAttribute("aria-label", `Select palette color ${hex}${roleSuffix}`);
 
       const dot = document.createElement("span");
       dot.className = "swatch-dot";
@@ -238,9 +450,29 @@
       btn.appendChild(dot);
       btn.appendChild(label);
 
-      btn.addEventListener("click", () => {
+      if (isPrimary || isSecondary) {
+        const badge = document.createElement("span");
+        badge.className = `swatch-badge mono ${isPrimary ? "is-primary" : "is-secondary"}`;
+        badge.textContent = isPrimary && isSecondary ? "1°·2°" : isPrimary ? "1°" : "2°";
+        badge.setAttribute("aria-hidden", "true");
+        btn.appendChild(badge);
+      }
+
+      btn.addEventListener("click", (e) => {
+        const useSecondary = e.shiftKey || swatchTarget === "secondary";
+        if (useSecondary) {
+          if (currentState) {
+            currentState.secondary_swatch_index = index;
+            currentState.secondary_hex = hex;
+            renderState(currentState);
+          }
+          sendControl({ secondary_swatch_index: index });
+          return;
+        }
+
         if (currentState) {
           currentState.selected_swatch_index = index;
+          currentState.primary_hex = hex;
           currentState.active_hex = hex;
           currentState.active_rgb = swatch.rgb || hexToRgb(hex);
           currentState.auto_sync = false;
@@ -251,6 +483,121 @@
 
       els.swatchGrid.appendChild(btn);
     });
+  }
+
+  // ==========================================================================
+  // Lyrics Stage Builders (4 Visual Modes)
+  // ==========================================================================
+  function normalizeLineWords(line, nextLineTimeMs) {
+    const rawText = typeof line.text === "string" && line.text.trim() ? line.text.trim() : "•••";
+    const startMs = typeof line.time_ms === "number" ? line.time_ms : 0;
+    const endMs =
+      typeof line.end_ms === "number" && line.end_ms > startMs
+        ? line.end_ms
+        : typeof nextLineTimeMs === "number" && nextLineTimeMs > startMs
+          ? nextLineTimeMs
+          : startMs + 3000;
+
+    if (Array.isArray(line.words) && line.words.length > 0) {
+      return {
+        text: rawText,
+        startMs,
+        endMs,
+        words: line.words.map((w, idx) => {
+          const wStart = typeof w.start_ms === "number" ? w.start_ms : startMs;
+          const wEnd = typeof w.end_ms === "number" ? w.end_ms : endMs;
+          return {
+            word: typeof w.word === "string" ? w.word : "",
+            startMs: wStart,
+            endMs: wEnd,
+            idx,
+          };
+        }),
+      };
+    }
+
+    // Fallback: synthesize even word timings if backend hasn't provided words
+    const tokens = rawText.split(/\s+/).filter(Boolean);
+    const span = Math.max(200, endMs - startMs);
+    const step = span / Math.max(1, tokens.length);
+    return {
+      text: rawText,
+      startMs,
+      endMs,
+      words: tokens.map((word, idx) => ({
+        word,
+        startMs: Math.round(startMs + idx * step),
+        endMs: Math.round(startMs + (idx + 1) * step),
+        idx,
+      })),
+    };
+  }
+
+  function buildWordSpans(parent, words) {
+    const wordNodes = [];
+    words.forEach((w, idx) => {
+      if (idx > 0) {
+        parent.appendChild(document.createTextNode(" "));
+      }
+      const span = document.createElement("span");
+      span.className = "lyric-word";
+      span.textContent = w.word;
+      parent.appendChild(span);
+      wordNodes.push({ node: span, startMs: w.startMs, endMs: w.endMs });
+    });
+    return wordNodes;
+  }
+
+  function measureConstellationEntry(entry) {
+    if (!entry || !entry.svg || !entry.trackEl || !entry.wordNodes.length) return;
+    const trackRect = entry.trackEl.getBoundingClientRect();
+    if (trackRect.width <= 0 || trackRect.height <= 0) return;
+
+    const points = [];
+    entry.wordNodes.forEach((wn) => {
+      if (!wn.starEl) return;
+      const r = wn.starEl.getBoundingClientRect();
+      points.push({
+        x: r.left - trackRect.left + r.width / 2,
+        y: r.top - trackRect.top + r.height / 2,
+      });
+    });
+
+    if (points.length < 2) {
+      entry.pathBg.setAttribute("d", "");
+      entry.pathActive.setAttribute("d", "");
+      entry.totalLength = 0;
+      entry.cumLengths = [0];
+      return;
+    }
+
+    const dParts = [`M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`];
+    const cumLengths = [0];
+    let total = 0;
+    for (let i = 1; i < points.length; i += 1) {
+      const dx = points[i].x - points[i - 1].x;
+      const dy = points[i].y - points[i - 1].y;
+      total += Math.hypot(dx, dy);
+      cumLengths.push(total);
+      dParts.push(`L ${points[i].x.toFixed(1)} ${points[i].y.toFixed(1)}`);
+    }
+
+    const d = dParts.join(" ");
+    entry.pathBg.setAttribute("d", d);
+    entry.pathActive.setAttribute("d", d);
+    entry.totalLength = total;
+    entry.cumLengths = cumLengths;
+    entry.pathActive.style.strokeDasharray = `${total.toFixed(1)}`;
+    if (!entry.node.classList.contains("is-active")) {
+      entry.pathActive.style.strokeDashoffset = `${total.toFixed(1)}`;
+    }
+  }
+
+  function measureAllConstellations() {
+    if (lyricStyle !== "constellation") return;
+    for (let i = 0; i < lyricLineEntries.length; i += 1) {
+      measureConstellationEntry(lyricLineEntries[i]);
+    }
   }
 
   function renderLyrics(lyrics, track) {
@@ -266,6 +613,7 @@
       trackId: t.id || "",
       status,
       synced,
+      style: lyricStyle,
       count: lines.length,
       first: lines[0] ? lines[0].text : "",
       last: lines[lines.length - 1] ? lines[lines.length - 1].text : "",
@@ -275,7 +623,7 @@
     lastLyricsKey = lyricsKey;
     currentLyricsMeta = { synced, status, lines };
     activeLineIndex = -1;
-    lyricLineNodes = [];
+    lyricLineEntries = [];
     els.lyricsContainer.innerHTML = "";
 
     if (!hasTrack) {
@@ -310,57 +658,197 @@
 
     const fragment = document.createDocumentFragment();
     lines.forEach((line, idx) => {
-      const p = document.createElement("p");
-      p.className = synced ? "lyric-line" : "lyric-line is-unsynced";
-      p.textContent = line.text && line.text.trim() ? line.text : "•••";
-      p.dataset.index = String(idx);
+      const nextTime = idx + 1 < lines.length ? lines[idx + 1].time_ms : undefined;
+      const meta = normalizeLineWords(line, nextTime);
+      const lineEl = document.createElement("div");
+      lineEl.className = synced ? "lyric-line" : "lyric-line is-unsynced";
+      lineEl.dataset.index = String(idx);
+
+      const entry = {
+        node: lineEl,
+        startMs: meta.startMs,
+        endMs: meta.endMs,
+        text: meta.text,
+        wordNodes: [],
+        lastCharCount: -1,
+        lastLitMask: "",
+      };
+
+      if (!synced) {
+        lineEl.textContent = meta.text;
+      } else if (lyricStyle === "codestyle") {
+        const prefix = document.createElement("span");
+        prefix.className = "code-prefix";
+        prefix.textContent = `${String(idx + 1).padStart(2, "0")} >`;
+
+        const body = document.createElement("span");
+        body.className = "code-body";
+
+        const typed = document.createElement("span");
+        typed.className = "code-typed";
+        typed.textContent = meta.text;
+
+        const cursor = document.createElement("span");
+        cursor.className = "code-cursor";
+        cursor.setAttribute("aria-hidden", "true");
+
+        const ghost = document.createElement("span");
+        ghost.className = "code-ghost";
+
+        body.appendChild(typed);
+        body.appendChild(cursor);
+        body.appendChild(ghost);
+        lineEl.appendChild(prefix);
+        lineEl.appendChild(body);
+
+        entry.typedEl = typed;
+        entry.ghostEl = ghost;
+      } else if (lyricStyle === "constellation") {
+        const trackEl = document.createElement("div");
+        trackEl.className = "constellation-track";
+
+        const svgNs = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(svgNs, "svg");
+        svg.setAttribute("class", "constellation-svg");
+        svg.setAttribute("aria-hidden", "true");
+
+        const pathBg = document.createElementNS(svgNs, "path");
+        pathBg.setAttribute("class", "constellation-path-bg");
+
+        const pathActive = document.createElementNS(svgNs, "path");
+        pathActive.setAttribute("class", "constellation-path-active");
+
+        svg.appendChild(pathBg);
+        svg.appendChild(pathActive);
+
+        const nodesWrap = document.createElement("div");
+        nodesWrap.className = "constellation-nodes";
+
+        const yOffsets = [-6, 5, -3, 7, -5, 3];
+        meta.words.forEach((w, wIdx) => {
+          const nodeWrap = document.createElement("span");
+          nodeWrap.className = "constellation-node";
+          nodeWrap.style.setProperty("--node-y", `${yOffsets[(idx + wIdx) % yOffsets.length]}px`);
+
+          const starEl = document.createElement("span");
+          starEl.className = "constellation-star";
+          starEl.setAttribute("aria-hidden", "true");
+
+          const wordEl = document.createElement("span");
+          wordEl.className = "constellation-word";
+          wordEl.textContent = w.word;
+
+          nodeWrap.appendChild(starEl);
+          nodeWrap.appendChild(wordEl);
+          nodesWrap.appendChild(nodeWrap);
+
+          entry.wordNodes.push({
+            node: nodeWrap,
+            starEl,
+            startMs: w.startMs,
+            endMs: w.endMs,
+          });
+        });
+
+        trackEl.appendChild(svg);
+        trackEl.appendChild(nodesWrap);
+        lineEl.appendChild(trackEl);
+
+        entry.trackEl = trackEl;
+        entry.svg = svg;
+        entry.pathBg = pathBg;
+        entry.pathActive = pathActive;
+        entry.totalLength = 0;
+        entry.cumLengths = [0];
+      } else if (lyricStyle === "messages") {
+        if (idx % 3 === 1) {
+          lineEl.classList.add("is-sent");
+        }
+        const bubble = document.createElement("div");
+        bubble.className = "msg-bubble";
+        entry.wordNodes = buildWordSpans(bubble, meta.words);
+        lineEl.appendChild(bubble);
+      } else {
+        // Default: kinetic
+        entry.wordNodes = buildWordSpans(lineEl, meta.words);
+      }
 
       if (synced) {
-        p.addEventListener("click", () => {
-          p.scrollIntoView({ behavior: "smooth", block: "center" });
+        lineEl.addEventListener("click", () => {
+          lineEl.scrollIntoView({ behavior: "smooth", block: "center" });
         });
       }
 
-      lyricLineNodes.push(p);
-      fragment.appendChild(p);
+      lyricLineEntries.push(entry);
+      fragment.appendChild(lineEl);
     });
 
     els.lyricsContainer.appendChild(fragment);
     els.lyricsScroller.scrollTop = 0;
+
+    if (synced && lyricStyle === "constellation") {
+      requestAnimationFrame(measureAllConstellations);
+    }
   }
 
   function renderState(state) {
     if (!state) return;
     currentState = state;
 
+    if (typeof state.lyric_style === "string" && VALID_STYLES.has(state.lyric_style)) {
+      if (state.lyric_style !== lyricStyle) {
+        applyLyricStyle(state.lyric_style);
+      }
+    }
+    if (typeof state.lyric_offset_ms === "number") {
+      applyOffsetReadout(state.lyric_offset_ms);
+    }
+
     renderBleStatus(state.ble_status);
     renderAmbient(state.active_hex, state.active_rgb, state.power);
     renderTrack(state.track);
-    renderPalette(state.palette, state.selected_swatch_index);
+    renderPalette(state.palette, state.selected_swatch_index, state.secondary_swatch_index);
     renderLyrics(state.lyrics, state.track);
 
     const powerOn = Boolean(state.power);
     els.powerBtn.setAttribute("aria-pressed", String(powerOn));
     els.powerLabel.textContent = powerOn ? "Power On" : "Power Off";
+    els.zenPowerBtn.setAttribute("aria-pressed", String(powerOn));
+    els.zenPowerLabel.textContent = powerOn ? "Power On" : "Power Off";
 
     const brightnessPct =
       typeof state.brightness === "number"
         ? Math.max(0, Math.min(100, Math.round(state.brightness)))
         : 100;
-    els.dockSummary.textContent = `${powerOn ? "ON" : "OFF"} · ${brightnessPct}%`;
+    const summaryText = `${powerOn ? "ON" : "OFF"} · ${brightnessPct}%`;
+    els.dockSummary.textContent = summaryText;
+    els.zenHwSummary.textContent = summaryText;
 
     const autoSync = Boolean(state.auto_sync);
     els.autoSyncBtn.setAttribute("aria-checked", String(autoSync));
+    els.zenAutoSyncBtn.setAttribute("aria-checked", String(autoSync));
 
     if (!dragging.brightness && typeof state.brightness === "number") {
       els.brightnessSlider.value = String(brightnessPct);
       els.brightnessValue.textContent = `${brightnessPct}%`;
+      els.zenBrightnessSlider.value = String(brightnessPct);
+      els.zenBrightnessValue.textContent = `${brightnessPct}%`;
     }
 
     if (!dragging.saturation && typeof state.saturation_boost === "number") {
       const satPct = Math.max(0, Math.min(100, Math.round(state.saturation_boost * 100)));
       els.saturationSlider.value = String(satPct);
       els.saturationValue.textContent = `${satPct}%`;
+    }
+
+    if (typeof state.light_motion === "string") {
+      applyLightMotion(state.light_motion);
+    }
+
+    if (!dragging.driftSpeed && typeof state.drift_speed_ms === "number") {
+      const driftMs = clampDriftSpeedMs(state.drift_speed_ms);
+      els.driftSpeedSlider.value = String(driftMs);
+      els.driftSpeedValue.textContent = formatDriftSpeedMs(driftMs);
     }
 
     if (!dragging.color && typeof state.active_hex === "string") {
@@ -372,7 +860,75 @@
     }
   }
 
-  // 60fps Clock: Progress Bar + Synced Lyrics Highlight & Auto-Center
+  // ==========================================================================
+  // 60fps Clock: Progress Bar + Word-by-Word / Mode-Specific Animation
+  // ==========================================================================
+  function updateActiveLineFrame(entry, nowPos) {
+    if (!entry) return;
+
+    if (lyricStyle === "codestyle") {
+      const span = Math.max(150, entry.endMs - entry.startMs);
+      const progress = Math.max(0, Math.min(1, (nowPos - entry.startMs) / span));
+      const charCount = Math.min(entry.text.length, Math.max(0, Math.floor(progress * entry.text.length)));
+      if (charCount !== entry.lastCharCount) {
+        entry.lastCharCount = charCount;
+        entry.typedEl.textContent = entry.text.slice(0, charCount);
+        entry.ghostEl.textContent = entry.text.slice(charCount);
+      }
+      return;
+    }
+
+    // Word-level illumination for kinetic, constellation, and messages
+    const wNodes = entry.wordNodes;
+    let litCount = 0;
+    for (let i = 0; i < wNodes.length; i += 1) {
+      const w = wNodes[i];
+      const isLit = nowPos >= w.startMs;
+      const isCurrent = isLit && nowPos < w.endMs;
+      w.node.classList.toggle("is-lit", isLit);
+      w.node.classList.toggle("is-current", isCurrent);
+      if (isLit) litCount += 1;
+    }
+
+    if (lyricStyle === "constellation" && entry.totalLength > 0) {
+      const lastLitIdx = Math.max(0, litCount - 1);
+      let targetLen = entry.cumLengths[lastLitIdx] || 0;
+
+      // Smoothly interpolate stroke toward the next star node while current word is active
+      if (lastLitIdx < wNodes.length - 1) {
+        const curW = wNodes[lastLitIdx];
+        const nextW = wNodes[lastLitIdx + 1];
+        const segLen = (entry.cumLengths[lastLitIdx + 1] || targetLen) - targetLen;
+        const segSpan = Math.max(80, nextW.startMs - curW.startMs);
+        const segProgress = Math.max(0, Math.min(1, (nowPos - curW.startMs) / segSpan));
+        targetLen += segLen * segProgress;
+      } else if (litCount >= wNodes.length) {
+        targetLen = entry.totalLength;
+      }
+
+      const dashOffset = Math.max(0, entry.totalLength - targetLen);
+      entry.pathActive.style.strokeDashoffset = `${dashOffset.toFixed(1)}`;
+    }
+  }
+
+  function resetLineFrame(entry) {
+    if (!entry) return;
+    if (lyricStyle === "codestyle") {
+      if (entry.lastCharCount !== -1) {
+        entry.lastCharCount = -1;
+        entry.typedEl.textContent = entry.text;
+        entry.ghostEl.textContent = "";
+      }
+      return;
+    }
+    for (let i = 0; i < entry.wordNodes.length; i += 1) {
+      entry.wordNodes[i].node.classList.remove("is-lit", "is-current");
+    }
+    if (lyricStyle === "constellation" && entry.pathActive && entry.totalLength > 0) {
+      entry.pathActive.style.strokeDashoffset = `${entry.totalLength.toFixed(1)}`;
+    }
+  }
+
   function tickPlaybackClock() {
     if (currentState && currentState.track) {
       const t = currentState.track;
@@ -383,20 +939,16 @@
       const rawUpdatedAt = typeof t.updated_at === "number" ? t.updated_at : Date.now();
       const updatedAtMs = rawUpdatedAt < 1e12 ? rawUpdatedAt * 1000 : rawUpdatedAt;
 
-      let nowPos = basePos + (playerState === "playing" ? Math.max(0, Date.now() - updatedAtMs) : 0);
-      if (durationMs > 0) {
-        nowPos = Math.min(durationMs, Math.max(0, nowPos));
-      } else {
-        nowPos = Math.max(0, nowPos);
-      }
+      const rawPos = basePos + (playerState === "playing" ? Math.max(0, Date.now() - updatedAtMs) : 0);
+      const clampedTrackPos = durationMs > 0 ? Math.min(durationMs, Math.max(0, rawPos)) : Math.max(0, rawPos);
 
       if (hasTrack && durationMs > 0) {
-        const pct = (nowPos / durationMs) * 100;
+        const pct = (clampedTrackPos / durationMs) * 100;
         els.progressFill.style.width = `${pct.toFixed(2)}%`;
-        const sec = Math.floor(nowPos / 1000);
+        const sec = Math.floor(clampedTrackPos / 1000);
         if (sec !== lastProgressSec) {
           lastProgressSec = sec;
-          els.timeElapsed.textContent = formatMs(nowPos);
+          els.timeElapsed.textContent = formatMs(clampedTrackPos);
         }
       } else {
         els.progressFill.style.width = "0%";
@@ -406,7 +958,8 @@
         }
       }
 
-      if (hasTrack && currentLyricsMeta.synced && lyricLineNodes.length > 0) {
+      if (hasTrack && currentLyricsMeta.synced && lyricLineEntries.length > 0) {
+        const nowPos = Math.max(0, rawPos + lyricOffsetMs);
         const lines = currentLyricsMeta.lines;
         let nextIdx = -1;
         for (let i = 0; i < lines.length; i += 1) {
@@ -419,18 +972,29 @@
         }
 
         if (nextIdx !== activeLineIndex) {
+          const prevIdx = activeLineIndex;
           activeLineIndex = nextIdx;
-          for (let i = 0; i < lyricLineNodes.length; i += 1) {
-            const node = lyricLineNodes[i];
+          if (prevIdx >= 0 && lyricLineEntries[prevIdx]) {
+            resetLineFrame(lyricLineEntries[prevIdx]);
+          }
+          for (let i = 0; i < lyricLineEntries.length; i += 1) {
+            const node = lyricLineEntries[i].node;
             node.classList.toggle("is-active", i === activeLineIndex);
             node.classList.toggle("is-past", activeLineIndex >= 0 && i < activeLineIndex);
           }
-          if (activeLineIndex >= 0 && lyricLineNodes[activeLineIndex]) {
-            lyricLineNodes[activeLineIndex].scrollIntoView({
+          if (activeLineIndex >= 0 && lyricLineEntries[activeLineIndex]) {
+            if (lyricStyle === "constellation") {
+              measureConstellationEntry(lyricLineEntries[activeLineIndex]);
+            }
+            lyricLineEntries[activeLineIndex].node.scrollIntoView({
               behavior: "smooth",
               block: "center",
             });
           }
+        }
+
+        if (activeLineIndex >= 0 && lyricLineEntries[activeLineIndex]) {
+          updateActiveLineFrame(lyricLineEntries[activeLineIndex], nowPos);
         }
       }
     }
@@ -438,7 +1002,9 @@
     requestAnimationFrame(tickPlaybackClock);
   }
 
-  // Zen Mode Toggle
+  // ==========================================================================
+  // Zen Mode & Zen Hardware Pill
+  // ==========================================================================
   function toggleZenMode(forceState) {
     const current = els.appShell.dataset.zen === "true";
     const next = typeof forceState === "boolean" ? forceState : !current;
@@ -446,17 +1012,39 @@
     els.zenToggleBtn.setAttribute("aria-pressed", String(next));
     els.zenToggleLabel.textContent = next ? "Exit Zen" : "Zen Lyrics";
 
-    if (activeLineIndex >= 0 && lyricLineNodes[activeLineIndex]) {
-      requestAnimationFrame(() => {
-        lyricLineNodes[activeLineIndex].scrollIntoView({
+    if (!next) {
+      els.zenHwPopover.hidden = true;
+      els.zenHwToggle.setAttribute("aria-expanded", "false");
+      els.zenHwPill.dataset.open = "false";
+    }
+
+    requestAnimationFrame(() => {
+      if (lyricStyle === "constellation") {
+        measureAllConstellations();
+      }
+      if (activeLineIndex >= 0 && lyricLineEntries[activeLineIndex]) {
+        lyricLineEntries[activeLineIndex].node.scrollIntoView({
           behavior: "smooth",
           block: "center",
         });
-      });
-    }
+      }
+    });
   }
 
   els.zenToggleBtn.addEventListener("click", () => toggleZenMode());
+
+  if (window.chromaDesktop && window.chromaDesktop.isElectron) {
+    els.appShell.classList.add("is-electron");
+    window.chromaDesktop.onToggleZen?.(() => toggleZenMode());
+  }
+
+  els.zenHwToggle.addEventListener("click", () => {
+    const expanded = els.zenHwToggle.getAttribute("aria-expanded") === "true";
+    const next = !expanded;
+    els.zenHwToggle.setAttribute("aria-expanded", String(next));
+    els.zenHwPopover.hidden = !next;
+    els.zenHwPill.dataset.open = String(next);
+  });
 
   document.addEventListener("keydown", (e) => {
     const tag = e.target && e.target.tagName;
@@ -468,7 +1056,59 @@
     }
   });
 
-  // Collapsible Hardware Dock Toggle
+  window.addEventListener("resize", debounce(() => {
+    if (lyricStyle === "constellation") {
+      measureAllConstellations();
+    }
+  }, 150));
+
+  // ==========================================================================
+  // Verci Toolbar Event Bindings
+  // ==========================================================================
+  els.styleBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const style = btn.dataset.styleChoice;
+      if (!VALID_STYLES.has(style)) return;
+      applyLyricStyle(style);
+      if (currentState) {
+        currentState.lyric_style = style;
+      }
+      sendControl({ lyric_style: style });
+    });
+  });
+
+  els.fontBtns.forEach((btn) => {
+    btn.addEventListener("click", () => applyFont(btn.dataset.fontChoice));
+  });
+
+  els.aestheticBtns.forEach((btn) => {
+    btn.addEventListener("click", () => applyAesthetic(btn.dataset.aestheticChoice));
+  });
+
+  els.sizeDecBtn.addEventListener("click", () => applyScale(lyricScalePct - 10));
+  els.sizeIncBtn.addEventListener("click", () => applyScale(lyricScalePct + 10));
+
+  els.nudgeBackBtn.addEventListener("click", () => {
+    applyOffsetReadout(lyricOffsetMs - 100);
+    if (currentState) currentState.lyric_offset_ms = lyricOffsetMs;
+    sendControl({ lyric_offset_delta_ms: -100 });
+  });
+
+  els.nudgeResetBtn.addEventListener("click", () => {
+    applyOffsetReadout(0);
+    if (currentState) currentState.lyric_offset_ms = 0;
+    sendControl({ lyric_offset_ms: 0 });
+  });
+
+  els.nudgeFwdBtn.addEventListener("click", () => {
+    applyOffsetReadout(lyricOffsetMs + 100);
+    if (currentState) currentState.lyric_offset_ms = lyricOffsetMs;
+    sendControl({ lyric_offset_delta_ms: 100 });
+  });
+
+  // ==========================================================================
+  // Collapsible Hardware Dock & BLE Controls
+  // ==========================================================================
   els.dockToggleBtn.addEventListener("click", () => {
     const expanded = els.dockToggleBtn.getAttribute("aria-expanded") === "true";
     const next = !expanded;
@@ -476,43 +1116,57 @@
     els.dockBody.hidden = !next;
   });
 
-  // Hardware Control Event Bindings
-  els.powerBtn.addEventListener("click", () => {
+  function handlePowerToggle() {
     const nextPower = !(currentState && currentState.power);
     if (currentState) {
       currentState.power = nextPower;
       renderState(currentState);
     }
     sendControl({ power: nextPower });
-  });
+  }
 
-  els.autoSyncBtn.addEventListener("click", () => {
+  function handleAutoSyncToggle() {
     const nextSync = !(currentState && currentState.auto_sync);
     if (currentState) {
       currentState.auto_sync = nextSync;
       renderState(currentState);
     }
     sendControl({ auto_sync: nextSync });
-  });
+  }
 
-  els.brightnessSlider.addEventListener("pointerdown", () => {
-    dragging.brightness = true;
-  });
-  els.brightnessSlider.addEventListener("pointerup", () => {
-    dragging.brightness = false;
-  });
-  els.brightnessSlider.addEventListener("input", (e) => {
-    dragging.brightness = true;
-    const val = Number(e.target.value);
-    els.brightnessValue.textContent = `${val}%`;
-    debouncedBrightness(val);
-  });
-  els.brightnessSlider.addEventListener("change", (e) => {
-    dragging.brightness = false;
-    const val = Number(e.target.value);
-    els.brightnessValue.textContent = `${val}%`;
-    debouncedBrightness(val);
-  });
+  els.powerBtn.addEventListener("click", handlePowerToggle);
+  els.zenPowerBtn.addEventListener("click", handlePowerToggle);
+
+  els.autoSyncBtn.addEventListener("click", handleAutoSyncToggle);
+  els.zenAutoSyncBtn.addEventListener("click", handleAutoSyncToggle);
+
+  function bindBrightnessSlider(slider) {
+    slider.addEventListener("pointerdown", () => {
+      dragging.brightness = true;
+    });
+    slider.addEventListener("pointerup", () => {
+      dragging.brightness = false;
+    });
+    slider.addEventListener("input", (e) => {
+      dragging.brightness = true;
+      const val = Number(e.target.value);
+      els.brightnessValue.textContent = `${val}%`;
+      els.zenBrightnessValue.textContent = `${val}%`;
+      els.brightnessSlider.value = String(val);
+      els.zenBrightnessSlider.value = String(val);
+      debouncedBrightness(val);
+    });
+    slider.addEventListener("change", (e) => {
+      dragging.brightness = false;
+      const val = Number(e.target.value);
+      els.brightnessValue.textContent = `${val}%`;
+      els.zenBrightnessValue.textContent = `${val}%`;
+      debouncedBrightness(val);
+    });
+  }
+
+  bindBrightnessSlider(els.brightnessSlider);
+  bindBrightnessSlider(els.zenBrightnessSlider);
 
   els.saturationSlider.addEventListener("pointerdown", () => {
     dragging.saturation = true;
@@ -533,6 +1187,56 @@
     debouncedSaturation(val);
   });
 
+  els.swatchTargetBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      applySwatchTarget(btn.dataset.swatchTarget);
+    });
+  });
+
+  if (els.motionQuickPill) {
+    els.motionQuickPill.addEventListener("click", () => {
+      const cur = (currentState && currentState.light_motion) || "gradient_drift";
+      const idx = MOTION_CYCLE.indexOf(cur);
+      const next = MOTION_CYCLE[(idx + 1) % MOTION_CYCLE.length];
+      applyLightMotion(next);
+      if (currentState) {
+        currentState.light_motion = next;
+      }
+      sendControl({ light_motion: next });
+    });
+  }
+
+  els.motionBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const motion = btn.dataset.motionChoice;
+      if (!VALID_MOTIONS.has(motion)) return;
+      applyLightMotion(motion);
+      if (currentState) {
+        currentState.light_motion = motion;
+      }
+      sendControl({ light_motion: motion });
+    });
+  });
+
+  els.driftSpeedSlider.addEventListener("pointerdown", () => {
+    dragging.driftSpeed = true;
+  });
+  els.driftSpeedSlider.addEventListener("pointerup", () => {
+    dragging.driftSpeed = false;
+  });
+  els.driftSpeedSlider.addEventListener("input", (e) => {
+    dragging.driftSpeed = true;
+    const val = clampDriftSpeedMs(Number(e.target.value));
+    els.driftSpeedValue.textContent = formatDriftSpeedMs(val);
+    debouncedDriftSpeed(val);
+  });
+  els.driftSpeedSlider.addEventListener("change", (e) => {
+    dragging.driftSpeed = false;
+    const val = clampDriftSpeedMs(Number(e.target.value));
+    els.driftSpeedValue.textContent = formatDriftSpeedMs(val);
+    debouncedDriftSpeed(val);
+  });
+
   els.customColorInput.addEventListener("input", (e) => {
     dragging.color = true;
     const hex = e.target.value.toUpperCase();
@@ -547,7 +1251,14 @@
     debouncedColor(hex);
   });
 
-  // Initial status fetch + SSE stream
+  // ==========================================================================
+  // Initial Preferences, Status Fetch & SSE Stream
+  // ==========================================================================
+  applyFont(lyricFont);
+  applyScale(lyricScalePct);
+  applyAesthetic(aestheticMode);
+  applyOffsetReadout(0);
+
   async function fetchInitialStatus() {
     try {
       const res = await fetch("/api/status");

@@ -1,0 +1,28 @@
+{
+  "name": "chroma-pulse",
+  "version": "1.0.0",
+  "productName": "ChromaPulse",
+  "description": "Native macOS desktop wrapper for ChromaPulse",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --mac --arm64"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.pralabs.chromapulse",
+    "mac": {
+      "target": [
+        "dmg",
+        "dir"
+      ],
+      "category": "public.app-category.music"
+    },
+    "directories": {
+      "output": "dist"
+    }
+  }
+}

@@ -16,38 +16,223 @@ from typing import Any, Optional
 logger = logging.getLogger(__name__)
 
 CACHE_DIR = Path(__file__).resolve().parent / ".cache" / "lyrics"
-USER_AGENT = "spotify-melk-sync/1.0 (https://github.com/pra-labs)"
+USER_AGENT = "chroma-pulse/1.0 (https://github.com/pra-labs/chroma-pulse)"
 LRCLIB_GET_URL = "https://lrclib.net/api/get"
 LRCLIB_SEARCH_URL = "https://lrclib.net/api/search"
 REQUEST_TIMEOUT_SEC = 6.0
 
 _TIMESTAMP_RE = re.compile(r"\[(\d+):(\d{2})(?:\.(\d{1,3}))?\]")
+_WORD_TIMESTAMP_RE = re.compile(r"<(\d+):(\d{2})(?:\.(\d{1,3}))?>")
+
+MAX_LINE_GAP_MS = 8000
+FINAL_LINE_DURATION_MS = 4000
+
+
+def _parse_time_ms(minutes: str, seconds: str, frac: Optional[str]) -> int:
+    millis = int(frac.ljust(3, "0")) if frac else 0
+    return (int(minutes) * 60 + int(seconds)) * 1000 + millis
+
+
+def _estimate_words(text: str, start_ms: int, end_ms: int) -> list[dict[str, Any]]:
+    """Estimate per-word start_ms and end_ms proportional to character length."""
+    raw_words = text.split()
+    if not raw_words:
+        return []
+
+    weights = [max(1, len(word)) for word in raw_words]
+    total_weight = sum(weights)
+    duration = max(0, end_ms - start_ms)
+    cum_weight = 0
+    words: list[dict[str, Any]] = []
+
+    for idx, word in enumerate(raw_words):
+        w_start = start_ms + round(duration * cum_weight / total_weight)
+        cum_weight += weights[idx]
+        if idx == len(raw_words) - 1:
+            w_end = max(w_start, end_ms)
+        else:
+            w_end = max(w_start, start_ms + round(duration * cum_weight / total_weight))
+        words.append({"word": word, "start_ms": w_start, "end_ms": w_end})
+
+    return words
+
+
+def _parse_inline_words(
+    raw_body: str,
+    line_time_ms: int,
+) -> tuple[str, list[dict[str, Any]], Optional[int]]:
+    """Parse Enhanced LRC inline <mm:ss.xx> word timestamps."""
+    word_matches = list(_WORD_TIMESTAMP_RE.finditer(raw_body))
+    segments: list[tuple[int, str]] = []
+    explicit_end_ms: Optional[int] = None
+
+    prefix = raw_body[: word_matches[0].start()].strip()
+    if prefix:
+        segments.append((line_time_ms, prefix))
+
+    for idx, match in enumerate(word_matches):
+        seg_ts = _parse_time_ms(match.group(1), match.group(2), match.group(3))
+        seg_end_idx = (
+            word_matches[idx + 1].start()
+            if idx + 1 < len(word_matches)
+            else len(raw_body)
+        )
+        seg_text = raw_body[match.end() : seg_end_idx].strip()
+        if seg_text:
+            segments.append((seg_ts, seg_text))
+        elif idx == len(word_matches) - 1:
+            explicit_end_ms = seg_ts
+
+    if not segments:
+        return "", [], explicit_end_ms
+
+    words: list[dict[str, Any]] = []
+    for idx, (seg_start, seg_text) in enumerate(segments):
+        seg_words = seg_text.split()
+        if idx < len(segments) - 1:
+            next_seg_start: Optional[int] = max(seg_start, segments[idx + 1][0])
+        elif explicit_end_ms is not None:
+            next_seg_start = max(seg_start, explicit_end_ms)
+        else:
+            next_seg_start = None
+
+        if len(seg_words) == 1:
+            words.append(
+                {"word": seg_words[0], "start_ms": seg_start, "end_ms": next_seg_start}
+            )
+        elif next_seg_start is not None:
+            words.extend(_estimate_words(seg_text, seg_start, next_seg_start))
+        else:
+            for word in seg_words:
+                words.append({"word": word, "start_ms": seg_start, "end_ms": None})
+
+    clean_text = " ".join(w["word"] for w in words)
+    return clean_text, words, explicit_end_ms
+
+
+def _compute_line_end_ms(
+    time_ms: int,
+    next_time_ms: Optional[int],
+    explicit_end_ms: Optional[int] = None,
+) -> int:
+    if explicit_end_ms is not None:
+        return max(time_ms, explicit_end_ms)
+    if next_time_ms is not None:
+        return max(time_ms, min(next_time_ms, time_ms + MAX_LINE_GAP_MS))
+    return time_ms + FINAL_LINE_DURATION_MS
+
+
+def _enrich_synced_lines(lines: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool]:
+    """Ensure every synced line has end_ms and per-word timing."""
+    needs_enrichment = any(
+        not isinstance(line, dict)
+        or not isinstance(line.get("end_ms"), int)
+        or not isinstance(line.get("words"), list)
+        for line in lines
+    )
+    if not needs_enrichment:
+        return lines, False
+
+    valid_lines = [
+        dict(line)
+        for line in lines
+        if isinstance(line, dict) and isinstance(line.get("time_ms"), int)
+    ]
+    valid_lines.sort(key=lambda entry: entry["time_ms"])
+
+    enriched: list[dict[str, Any]] = []
+    for idx, line in enumerate(valid_lines):
+        time_ms = line["time_ms"]
+        text = str(line.get("text", "")).strip()
+        next_time_ms = (
+            valid_lines[idx + 1]["time_ms"] if idx + 1 < len(valid_lines) else None
+        )
+        end_ms = line.get("end_ms")
+        if not isinstance(end_ms, int):
+            end_ms = _compute_line_end_ms(time_ms, next_time_ms)
+
+        words = line.get("words")
+        if not isinstance(words, list):
+            words = _estimate_words(text, time_ms, end_ms)
+
+        enriched.append(
+            {
+                "time_ms": time_ms,
+                "end_ms": end_ms,
+                "text": text,
+                "words": words,
+            }
+        )
+
+    return enriched, True
 
 
 def parse_lrc(lrc_text: str) -> list[dict[str, Any]]:
-    """Parse LRC text into sorted [{'time_ms': int, 'text': str}] entries."""
+    """Parse LRC/Enhanced LRC text into sorted lines with end_ms and word timings."""
     if not lrc_text:
         return []
 
-    parsed: list[dict[str, Any]] = []
+    raw_entries: list[tuple[int, str, Optional[list[dict[str, Any]]], Optional[int]]] = []
     for raw_line in lrc_text.splitlines():
         matches = list(_TIMESTAMP_RE.finditer(raw_line))
         if not matches:
             continue
 
-        lyric_text = _TIMESTAMP_RE.sub("", raw_line).strip()
-        if not lyric_text:
+        raw_body = _TIMESTAMP_RE.sub("", raw_line).strip()
+        if not raw_body:
             continue
 
-        for match in matches:
-            minutes = int(match.group(1))
-            seconds = int(match.group(2))
-            frac = match.group(3)
-            millis = int(frac.ljust(3, "0")) if frac else 0
-            time_ms = (minutes * 60 + seconds) * 1000 + millis
-            parsed.append({"time_ms": time_ms, "text": lyric_text})
+        has_inline_words = bool(_WORD_TIMESTAMP_RE.search(raw_body))
 
-    parsed.sort(key=lambda entry: entry["time_ms"])
+        for match in matches:
+            time_ms = _parse_time_ms(match.group(1), match.group(2), match.group(3))
+            if has_inline_words:
+                clean_text, words, explicit_end_ms = _parse_inline_words(
+                    raw_body, time_ms
+                )
+                if not clean_text:
+                    continue
+                raw_entries.append((time_ms, clean_text, words, explicit_end_ms))
+            else:
+                raw_entries.append((time_ms, raw_body, None, None))
+
+    raw_entries.sort(key=lambda entry: entry[0])
+
+    parsed: list[dict[str, Any]] = []
+    for idx, (time_ms, text, words, explicit_end_ms) in enumerate(raw_entries):
+        next_time_ms = (
+            raw_entries[idx + 1][0] if idx + 1 < len(raw_entries) else None
+        )
+        end_ms = _compute_line_end_ms(time_ms, next_time_ms, explicit_end_ms)
+
+        if words is None:
+            final_words = _estimate_words(text, time_ms, end_ms)
+        else:
+            # Finalize any trailing words that lacked a following <mm:ss.xx> tag
+            pending_idx = next(
+                (i for i, w in enumerate(words) if w["end_ms"] is None), None
+            )
+            if pending_idx is not None:
+                tail_start = words[pending_idx]["start_ms"]
+                end_ms = max(end_ms, tail_start)
+                tail_text = " ".join(w["word"] for w in words[pending_idx:])
+                final_words = words[:pending_idx] + _estimate_words(
+                    tail_text, tail_start, end_ms
+                )
+            else:
+                if words:
+                    end_ms = max(end_ms, words[-1]["end_ms"])
+                final_words = words
+
+        parsed.append(
+            {
+                "time_ms": time_ms,
+                "end_ms": end_ms,
+                "text": text,
+                "words": final_words,
+            }
+        )
+
     return parsed
 
 
@@ -140,6 +325,11 @@ class LyricsEngine:
                 and data.get("status") in {"synced", "unsynced", "instrumental", "not_found"}
                 and isinstance(data.get("lines"), list)
             ):
+                if data.get("synced") or data.get("status") == "synced":
+                    enriched_lines, changed = _enrich_synced_lines(data["lines"])
+                    if changed:
+                        data["lines"] = enriched_lines
+                        self._write_disk_cache(track_id, data)
                 return data
         except Exception as exc:
             logger.debug("Failed to read lyrics cache %s: %s", path, exc)

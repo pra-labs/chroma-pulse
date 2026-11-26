@@ -1,28 +1,51 @@
-# spotify-melk-sync
+# ChromaPulse
 
-> Automatically syncs an Apex Neon RGBIC Rope Light Lite (`MELK-OA10 42`) over BLE to the currently playing song on the local macOS Spotify Desktop app.
+> Synchronize an Apex Neon RGBIC Rope Light Lite (`MELK-OA10 42`) with macOS Spotify Desktop via BLE. Features Verci-style word-by-word kinetic lyrics (LRCLIB), 2-color album gradient drift, and reactive beat syncing.
 
 ## Architecture
-- **Swift Bridge** (`ble-bridge/melk.swift`): Compiled to `~/.local/bin/melk`. Supports one-shot CLI commands and `--daemon` mode with 25Hz `FADE` interpolation over GATT `FFF0`/`FFF3`.
-- **Backend** (`backend/` — Python 3 + FastAPI + Uvicorn):
-  - `spotify_watcher.py`: Polls macOS Spotify Desktop playback via `osascript`.
-  - `color_engine.py`: Extracts 4-swatch palettes using Pillow with HSV saturation boosting.
-  - `ble_manager.py`: Manages the `melk --daemon` subprocess and connection state.
-  - `main.py`: Exposes REST (`/api/status`, `/api/control`) and SSE (`/api/stream`) endpoints.
-- **Frontend** (`frontend/`): Single-page dark-mode web dashboard served directly by FastAPI.
+
+### 1. Swift Bridge (`ble-bridge/`)
+- **Core:** `melk.swift` compiled to `~/.local/bin/melk`.
+- **Protocol:** Communicates over GATT `FFF0`/`FFF3` characteristics.
+- **Modes:** Standalone CLI tools and `--daemon` mode for persistent BLE stdin stream processing.
+
+### 2. Backend (`backend/` — Python 3 + FastAPI + Uvicorn)
+- `spotify_watcher.py`: Tracks local macOS Spotify playback via `osascript`.
+- `color_engine.py`: Extracts 4-swatch palettes using Pillow with HSV saturation boosting.
+- `lyrics_engine.py`: Processes LRCLIB data for kinetic word-by-word synchronization.
+- `ble_manager.py`: Manages `melk --daemon` subprocess and connection state.
+- `main.py`: Orchestrates REST, SSE (`/api/stream`), and the Physical LED Motion Engine.
+
+### 3. Frontend (`frontend/`)
+- **Dashboard:** Verci-inspired kinetic lyrics and ambient visualizers (`Kinetic`, `Codestyle`, `Constellation`, `Messages`).
+
+### 4. Desktop (`desktop/`)
+- **Platform:** Native macOS Electron app (`arm64`).
+- **Features:** Auto-managed FastAPI backend, Menu Bar Tray integration, and `Cmd+Shift+L` global shortcut.
 
 ## Quick Start
 
-1. **Compile Swift Bridge:**
-   ```bash
-   swiftc -O ble-bridge/melk.swift -o ~/.local/bin/melk
-   ```
+### Web Mode
+Run the development server and access the dashboard:
+```bash
+./run.sh
+# Accessible at http://127.0.0.1:8765
+```
 
-2. **Run Server:**
-   ```bash
-   ./run.sh
-   ```
-   Dashboard available at `http://localhost:8765`.
+### Desktop Mode (macOS)
+Install dependencies and launch the native application:
+```bash
+cd desktop
+npm install
+npm start
+```
+
+### Build Distribution
+Package the application into a `.dmg` file:
+```bash
+cd desktop
+npm run build
+```
 
 ## CLI Usage
 

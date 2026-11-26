@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Optional, Union
@@ -27,6 +29,14 @@ logger = logging.getLogger(__name__)
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 FADE_DURATION_MS = 800
+LYRIC_OFFSET_MIN_MS = -10000
+LYRIC_OFFSET_MAX_MS = 10000
+DRIFT_SPEED_MIN_MS = 2000
+DRIFT_SPEED_MAX_MS = 12000
+MOTION_INTERVAL_SEC = 0.06  # ~16.7Hz (strictly <= 20Hz so FFF3 never saturates)
+VALID_LYRIC_STYLES = {"kinetic", "codestyle", "constellation", "messages"}
+VALID_LIGHT_MOTIONS = {"static", "gradient_drift", "beat_sync"}
+LOOPBACK_DEVICE_KEYWORDS = ("blackhole", "loopback", "soundflower")
 
 
 class ControlPayload(BaseModel):
@@ -37,7 +47,13 @@ class ControlPayload(BaseModel):
     saturation_boost: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     auto_sync: Optional[bool] = None
     swatch_index: Optional[int] = Field(default=None, ge=0, le=3)
+    secondary_swatch_index: Optional[int] = Field(default=None, ge=0, le=3)
     color: Optional[Union[str, list[int]]] = None
+    light_motion: Optional[str] = None
+    drift_speed_ms: Optional[int] = None
+    lyric_offset_ms: Optional[int] = None
+    lyric_offset_delta_ms: Optional[int] = None
+    lyric_style: Optional[str] = None
 
 
 def _parse_color(color: Union[str, list[int]]) -> tuple[int, int, int]:
@@ -64,6 +80,16 @@ def _empty_lyrics() -> dict[str, Any]:
     return {"synced": False, "status": "not_found", "lines": []}
 
 
+def _clamp_lyric_offset(offset_ms: int) -> int:
+    """Clamp lyric timing offset to [-10000, 10000] ms."""
+    return max(LYRIC_OFFSET_MIN_MS, min(LYRIC_OFFSET_MAX_MS, offset_ms))
+
+
+def _clamp_drift_speed(speed_ms: int) -> int:
+    """Clamp drift cycle period to [2000, 12000] ms."""
+    return max(DRIFT_SPEED_MIN_MS, min(DRIFT_SPEED_MAX_MS, int(speed_ms)))
+
+
 class AppState:
     """Centralized reactive state with SSE subscriber fan-out."""
 
@@ -73,12 +99,21 @@ class AppState:
         self.brightness: int = 100
         self.saturation_boost: float = 0.85
         self.auto_sync: bool = True
+        self.primary_rgb: list[int] = list(DEFAULT_PALETTE[0])
+        self.primary_hex: str = rgb_to_hex(DEFAULT_PALETTE[0])
+        self.secondary_rgb: list[int] = list(DEFAULT_PALETTE[1])
+        self.secondary_hex: str = rgb_to_hex(DEFAULT_PALETTE[1])
         self.active_rgb: list[int] = list(DEFAULT_PALETTE[0])
         self.active_hex: str = rgb_to_hex(DEFAULT_PALETTE[0])
         self.track: dict[str, Any] = TrackInfo().to_dict()
         self.palette: list[dict[str, Any]] = [format_swatch(c) for c in DEFAULT_PALETTE]
         self.lyrics: dict[str, Any] = _empty_lyrics()
+        self.lyric_offset_ms: int = 0
+        self.lyric_style: str = "kinetic"
         self.selected_swatch_index: Optional[int] = 0
+        self.secondary_swatch_index: Optional[int] = 1
+        self.light_motion: str = "gradient_drift"
+        self.drift_speed_ms: int = 6000
         self._subscribers: set[asyncio.Queue[str]] = set()
         self._lock = asyncio.Lock()
 
@@ -90,6 +125,10 @@ class AppState:
             "brightness": self.brightness,
             "saturation_boost": self.saturation_boost,
             "auto_sync": self.auto_sync,
+            "primary_rgb": list(self.primary_rgb),
+            "primary_hex": self.primary_hex,
+            "secondary_rgb": list(self.secondary_rgb),
+            "secondary_hex": self.secondary_hex,
             "active_rgb": list(self.active_rgb),
             "active_hex": self.active_hex,
             "track": dict(self.track),
@@ -98,7 +137,12 @@ class AppState:
                 **self.lyrics,
                 "lines": list(self.lyrics.get("lines", [])),
             },
+            "lyric_offset_ms": self.lyric_offset_ms,
+            "lyric_style": self.lyric_style,
             "selected_swatch_index": self.selected_swatch_index,
+            "secondary_swatch_index": self.secondary_swatch_index,
+            "light_motion": self.light_motion,
+            "drift_speed_ms": self.drift_speed_ms,
         }
 
     def subscribe(self) -> asyncio.Queue[str]:
@@ -131,12 +175,28 @@ color_engine = ColorEngine()
 lyrics_engine = LyricsEngine()
 
 
-async def _apply_rgb(rgb: list[int] | tuple[int, int, int], fade: bool = True) -> None:
-    """Update active color state and dispatch the LED command if powered on."""
+def _set_primary_rgb(rgb: list[int] | tuple[int, int, int]) -> tuple[int, int, int]:
+    """Update primary (and active) RGB/hex state without dispatching BLE."""
     r, g, b = (int(rgb[0]), int(rgb[1]), int(rgb[2]))
+    state.primary_rgb = [r, g, b]
+    state.primary_hex = rgb_to_hex((r, g, b))
     state.active_rgb = [r, g, b]
-    state.active_hex = rgb_to_hex((r, g, b))
-    if state.power:
+    state.active_hex = state.primary_hex
+    return (r, g, b)
+
+
+def _set_secondary_rgb(rgb: list[int] | tuple[int, int, int]) -> tuple[int, int, int]:
+    """Update secondary RGB/hex state."""
+    r, g, b = (int(rgb[0]), int(rgb[1]), int(rgb[2]))
+    state.secondary_rgb = [r, g, b]
+    state.secondary_hex = rgb_to_hex((r, g, b))
+    return (r, g, b)
+
+
+async def _apply_rgb(rgb: list[int] | tuple[int, int, int], fade: bool = True) -> None:
+    """Update primary/active color state and dispatch BLE fade/set if in static mode."""
+    r, g, b = _set_primary_rgb(rgb)
+    if state.power and state.light_motion == "static":
         if fade:
             await ble_manager.fade_rgb(r, g, b, FADE_DURATION_MS)
         else:
@@ -163,6 +223,7 @@ async def _on_track_change(info: TrackInfo) -> None:
         state.track = info.to_dict()
 
         if identity_changed:
+            state.lyric_offset_ms = 0
             if not info.id:
                 state.lyrics = _empty_lyrics()
             else:
@@ -205,6 +266,13 @@ async def _on_track_change(info: TrackInfo) -> None:
         transitioned_to_playing = (
             info.player_state == "playing" and prev_player_state != "playing"
         )
+        if identity_changed and state.auto_sync and state.palette:
+            state.selected_swatch_index = 0
+            _set_primary_rgb(state.palette[0]["rgb"])
+            sec_idx = 1 if len(state.palette) > 1 else 0
+            state.secondary_swatch_index = sec_idx
+            _set_secondary_rgb(state.palette[sec_idx]["rgb"])
+
         if (
             state.auto_sync
             and info.player_state == "playing"
@@ -212,6 +280,9 @@ async def _on_track_change(info: TrackInfo) -> None:
             and state.palette
         ):
             state.selected_swatch_index = 0
+            sec_idx = 1 if len(state.palette) > 1 else 0
+            state.secondary_swatch_index = sec_idx
+            _set_secondary_rgb(state.palette[sec_idx]["rgb"])
             await _apply_rgb(state.palette[0]["rgb"], fade=True)
 
         state.broadcast()
@@ -221,14 +292,192 @@ ble_manager = BLEManager(on_status_change=_on_ble_status)
 spotify_watcher = SpotifyWatcher(on_change=_on_track_change, poll_interval=0.5)
 
 
+class _BeatDetector:
+    """Optional loopback audio beat detector with graceful 120 BPM fallback."""
+
+    def __init__(self) -> None:
+        self._stream: Any = None
+        self._probed: bool = False
+        self._using_audio: bool = False
+        self._energy: float = 0.0
+        self._peak: float = 0.05
+
+    def start_if_available(self) -> None:
+        """Attempt to open a loopback audio stream once; fall back silently if unavailable."""
+        if self._probed:
+            return
+        self._probed = True
+        try:
+            import sounddevice as sd  # type: ignore[import-not-found]
+        except Exception:
+            logger.info("beat_sync: sounddevice not installed; using 120 BPM pulse fallback")
+            return
+
+        try:
+            devices = sd.query_devices()
+            device_idx: Optional[int] = None
+            for idx, dev in enumerate(devices):
+                name = str(dev.get("name", "")).lower()
+                if dev.get("max_input_channels", 0) > 0 and any(
+                    kw in name for kw in LOOPBACK_DEVICE_KEYWORDS
+                ):
+                    device_idx = idx
+                    break
+            if device_idx is None:
+                logger.info("beat_sync: no loopback audio device found; using 120 BPM pulse fallback")
+                return
+
+            def _audio_callback(indata: Any, _frames: int, _time_info: Any, _status: Any) -> None:
+                try:
+                    # indata is a NumPy array of shape (frames, channels)
+                    rms = float((indata ** 2).mean() ** 0.5)
+                except Exception:
+                    return
+                self._peak = max(self._peak * 0.995, rms, 1e-4)
+                norm = min(1.0, rms / self._peak)
+                # Fast attack, smooth decay
+                self._energy = norm if norm > self._energy else self._energy * 0.85 + norm * 0.15
+
+            self._stream = sd.InputStream(
+                device=device_idx,
+                channels=1,
+                samplerate=44100,
+                blocksize=1024,
+                callback=_audio_callback,
+            )
+            self._stream.start()
+            self._using_audio = True
+            logger.info("beat_sync: capturing loopback audio from device #%d", device_idx)
+        except Exception as exc:
+            logger.info("beat_sync: loopback capture unavailable (%s); using 120 BPM pulse fallback", exc)
+            self.stop()
+
+    def stop(self) -> None:
+        """Close any active audio stream."""
+        if self._stream is not None:
+            try:
+                self._stream.stop()
+                self._stream.close()
+            except Exception:
+                pass
+            self._stream = None
+        self._using_audio = False
+
+    def reset_probe(self) -> None:
+        """Allow re-probing when re-entering beat_sync later."""
+        self.stop()
+        self._probed = False
+
+    def sample_intensity(self, elapsed: float) -> float:
+        """Return normalized [0.0, 1.0] beat intensity from audio or 120 BPM kick envelope."""
+        if self._using_audio:
+            return max(0.0, min(1.0, self._energy))
+        # 120 BPM = 2.0 beats/sec (0.5s period), sharp kick attack + exponential decay
+        phase = (elapsed * 2.0) % 1.0
+        return math.exp(-5.0 * phase)
+
+
+def _lerp_rgb(
+    c1: tuple[int, int, int] | list[int],
+    c2: tuple[int, int, int] | list[int],
+    t: float,
+    scale: float = 1.0,
+) -> tuple[int, int, int]:
+    """Linearly interpolate between two RGB colors and apply brightness scale."""
+    clamped_t = max(0.0, min(1.0, t))
+    clamped_s = max(0.0, min(1.0, scale))
+    r = int(round((c1[0] + (c2[0] - c1[0]) * clamped_t) * clamped_s))
+    g = int(round((c1[1] + (c2[1] - c1[1]) * clamped_t) * clamped_s))
+    b = int(round((c1[2] + (c2[2] - c1[2]) * clamped_t) * clamped_s))
+    return (
+        max(0, min(255, r)),
+        max(0, min(255, g)),
+        max(0, min(255, b)),
+    )
+
+
+async def motion_loop() -> None:
+    """Drive physical LED animations at ~16.7Hz (<= 20Hz) without saturating FFF3."""
+    beat_detector = _BeatDetector()
+    start_time = time.monotonic()
+    last_sent_rgb: Optional[tuple[int, int, int]] = None
+    last_static_target: Optional[tuple[int, int, int]] = None
+    was_paused = True
+
+    try:
+        while True:
+            await asyncio.sleep(MOTION_INTERVAL_SEC)
+
+            paused = (
+                not state.power
+                or not state.auto_sync
+                or state.track.get("player_state") != "playing"
+                or ble_manager.status != "connected"
+            )
+            if paused:
+                if not was_paused:
+                    last_sent_rgb = None
+                    last_static_target = None
+                    beat_detector.reset_probe()
+                    was_paused = True
+                continue
+
+            was_paused = False
+            mode = state.light_motion
+            primary = (int(state.primary_rgb[0]), int(state.primary_rgb[1]), int(state.primary_rgb[2]))
+            secondary = (int(state.secondary_rgb[0]), int(state.secondary_rgb[1]), int(state.secondary_rgb[2]))
+            elapsed = time.monotonic() - start_time
+
+            if mode == "static":
+                beat_detector.reset_probe()
+                if last_static_target != primary:
+                    last_static_target = primary
+                    last_sent_rgb = primary
+                    state.active_rgb = [primary[0], primary[1], primary[2]]
+                    state.active_hex = rgb_to_hex(primary)
+                    await ble_manager.fade_rgb(primary[0], primary[1], primary[2], FADE_DURATION_MS)
+                continue
+
+            last_static_target = None
+
+            if mode == "gradient_drift":
+                beat_detector.reset_probe()
+                period_sec = max(2.0, min(12.0, state.drift_speed_ms / 1000.0))
+                t = 0.5 * (1.0 - math.cos(2.0 * math.pi * elapsed / period_sec))
+                target = _lerp_rgb(primary, secondary, t)
+            elif mode == "beat_sync":
+                beat_detector.start_if_available()
+                pulse = beat_detector.sample_intensity(elapsed)
+                # Blend from primary (trough) toward secondary (kick peak) with vivid brightness pulse
+                scale = 0.45 + 0.55 * pulse
+                target = _lerp_rgb(primary, secondary, pulse, scale=scale)
+            else:
+                continue
+
+            if target != last_sent_rgb:
+                last_sent_rgb = target
+                state.active_rgb = [target[0], target[1], target[2]]
+                state.active_hex = rgb_to_hex(target)
+                await ble_manager.set_rgb(target[0], target[1], target[2])
+    except asyncio.CancelledError:
+        beat_detector.stop()
+        raise
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Manage BLE daemon and Spotify watcher lifecycle."""
+    """Manage BLE daemon, Spotify watcher, and physical LED motion loop lifecycle."""
     await ble_manager.start()
     await spotify_watcher.start()
+    motion_task = asyncio.create_task(motion_loop(), name="led-motion-loop")
     try:
         yield
     finally:
+        motion_task.cancel()
+        try:
+            await motion_task
+        except asyncio.CancelledError:
+            pass
         await spotify_watcher.stop()
         await ble_manager.stop()
 
@@ -304,12 +553,20 @@ async def post_control(payload: ControlPayload) -> dict[str, Any]:
                 )
                 if state.selected_swatch_index is not None and state.selected_swatch_index < len(state.palette):
                     await _apply_rgb(state.palette[state.selected_swatch_index]["rgb"], fade=True)
+                if state.secondary_swatch_index is not None and state.secondary_swatch_index < len(state.palette):
+                    _set_secondary_rgb(state.palette[state.secondary_swatch_index]["rgb"])
 
         if payload.auto_sync is not None:
             state.auto_sync = payload.auto_sync
-            if state.auto_sync and state.track.get("player_state") == "playing" and state.palette:
+            if state.auto_sync and state.palette:
                 state.selected_swatch_index = 0
-                await _apply_rgb(state.palette[0]["rgb"], fade=True)
+                sec_idx = 1 if len(state.palette) > 1 else 0
+                state.secondary_swatch_index = sec_idx
+                _set_secondary_rgb(state.palette[sec_idx]["rgb"])
+                if state.track.get("player_state") == "playing":
+                    await _apply_rgb(state.palette[0]["rgb"], fade=True)
+                else:
+                    _set_primary_rgb(state.palette[0]["rgb"])
 
         if payload.swatch_index is not None:
             if payload.swatch_index >= len(state.palette):
@@ -318,6 +575,12 @@ async def post_control(payload: ControlPayload) -> dict[str, Any]:
             if payload.auto_sync is None:
                 state.auto_sync = False
             await _apply_rgb(state.palette[payload.swatch_index]["rgb"], fade=True)
+
+        if payload.secondary_swatch_index is not None:
+            if payload.secondary_swatch_index >= len(state.palette):
+                raise HTTPException(status_code=400, detail="Secondary swatch index out of range")
+            state.secondary_swatch_index = payload.secondary_swatch_index
+            _set_secondary_rgb(state.palette[payload.secondary_swatch_index]["rgb"])
 
         if payload.color is not None:
             try:
@@ -328,6 +591,33 @@ async def post_control(payload: ControlPayload) -> dict[str, Any]:
             if payload.auto_sync is None:
                 state.auto_sync = False
             await _apply_rgb(rgb, fade=True)
+
+        if payload.light_motion is not None:
+            if payload.light_motion not in VALID_LIGHT_MOTIONS:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Invalid light_motion: {payload.light_motion}. Must be one of {sorted(VALID_LIGHT_MOTIONS)}",
+                )
+            state.light_motion = payload.light_motion
+
+        if payload.drift_speed_ms is not None:
+            state.drift_speed_ms = _clamp_drift_speed(payload.drift_speed_ms)
+
+        if payload.lyric_offset_ms is not None:
+            state.lyric_offset_ms = _clamp_lyric_offset(payload.lyric_offset_ms)
+
+        if payload.lyric_offset_delta_ms is not None:
+            state.lyric_offset_ms = _clamp_lyric_offset(
+                state.lyric_offset_ms + payload.lyric_offset_delta_ms
+            )
+
+        if payload.lyric_style is not None:
+            if payload.lyric_style not in VALID_LYRIC_STYLES:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Invalid lyric_style: {payload.lyric_style}. Must be one of {sorted(VALID_LYRIC_STYLES)}",
+                )
+            state.lyric_style = payload.lyric_style
 
         state.broadcast()
         return state.snapshot()

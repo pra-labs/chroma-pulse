@@ -45,6 +45,20 @@ def boost_color(
     return (int(round(nr * 255)), int(round(ng * 255)), int(round(nb * 255)))
 
 
+def hue_shifted_accent(
+    rgb: tuple[int, int, int],
+    shift_deg: float = 52.0,
+) -> tuple[int, int, int]:
+    """Return a vivid hue-shifted (+45 to +60 deg in HSV) accent color."""
+    r, g, b = (max(0, min(255, int(c))) / 255.0 for c in rgb)
+    h, s, v = colorsys.rgb_to_hsv(r, g, b)
+    shifted_h = (h + (shift_deg / 360.0)) % 1.0
+    vivid_s = max(s, 0.85)
+    vivid_v = max(v, 0.90)
+    nr, ng, nb = colorsys.hsv_to_rgb(shifted_h, vivid_s, vivid_v)
+    return (int(round(nr * 255)), int(round(ng * 255)), int(round(nb * 255)))
+
+
 def format_swatch(rgb: tuple[int, int, int]) -> dict:
     """Format an RGB tuple into the API swatch payload."""
     clamped = (max(0, min(255, int(rgb[0]))), max(0, min(255, int(rgb[1]))), max(0, min(255, int(rgb[2]))))
@@ -126,13 +140,18 @@ def _extract_raw_swatches(image_bytes: bytes) -> list[tuple[int, int, int]]:
                 best_idx = i
         chosen.append(remaining.pop(best_idx))
 
+    # Ensure monochrome or <2-distinct-color covers still yield a vivid secondary accent.
+    if len(chosen) >= 2:
+        _, s0, _ = colorsys.rgb_to_hsv(*(c / 255.0 for c in chosen[0]))
+        _, s1, _ = colorsys.rgb_to_hsv(*(c / 255.0 for c in chosen[1]))
+        is_monochrome = s0 < 0.15 and s1 < 0.15
+        too_close = _color_distance_sq(chosen[0], chosen[1]) < 2400
+        if is_monochrome or too_close:
+            chosen[1] = hue_shifted_accent(chosen[0])
+
     # Pad to 4 swatches if the cover was nearly a single solid color.
     while len(chosen) < 4:
-        base_r, base_g, base_b = chosen[0]
-        h, s, v = colorsys.rgb_to_hsv(base_r / 255.0, base_g / 255.0, base_b / 255.0)
-        shifted_h = (h + 0.18 * len(chosen)) % 1.0
-        nr, ng, nb = colorsys.hsv_to_rgb(shifted_h, max(s, 0.5), max(v, 0.6))
-        chosen.append((int(round(nr * 255)), int(round(ng * 255)), int(round(nb * 255))))
+        chosen.append(hue_shifted_accent(chosen[0], shift_deg=52.0 * len(chosen)))
 
     return chosen[:4]
 
@@ -159,7 +178,7 @@ class ColorEngine:
     def _download_sync(self, url: str) -> bytes:
         req = urllib.request.Request(
             url,
-            headers={"User-Agent": "spotify-melk-sync/1.0"},
+            headers={"User-Agent": "chroma-pulse/1.0"},
         )
         with urllib.request.urlopen(req, timeout=8.0) as resp:
             return resp.read()

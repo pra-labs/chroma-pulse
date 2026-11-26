@@ -3,11 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>MELK-OA10 · Ambient Lyrics &amp; Light</title>
+    <title>ChromaPulse · Kinetic Lyrics &amp; Ambient Light</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
     <link rel="stylesheet" href="./styles.css" />
@@ -20,17 +20,106 @@
       <div class="backdrop-vignette"></div>
     </div>
 
-    <div id="app-shell" class="app-shell" data-zen="false">
-      <!-- Minimal Floating Top Bar -->
+    <div
+      id="app-shell"
+      class="app-shell"
+      data-zen="false"
+      data-lyric-style="kinetic"
+      data-lyric-font="sans"
+      data-aesthetic="album"
+    >
+      <!-- Verci-Style Unified Centered Floating Top Bar -->
       <header class="top-bar">
-        <div class="brand">
-          <div id="brand-mark" class="brand-mark" aria-hidden="true">
-            <span id="brand-dot" class="brand-dot"></span>
+        <nav class="verci-toolbar" aria-label="Lyric stage controls">
+          <!-- Style Picker Pill Bar -->
+          <div class="pill-group" role="group" aria-label="Lyric visual mode">
+            <button type="button" class="pill-btn is-active" data-style-choice="kinetic" aria-pressed="true">
+              Kinetic
+            </button>
+            <button type="button" class="pill-btn" data-style-choice="codestyle" aria-pressed="false">
+              Codestyle
+            </button>
+            <button type="button" class="pill-btn" data-style-choice="constellation" aria-pressed="false">
+              Constellation
+            </button>
+            <button type="button" class="pill-btn" data-style-choice="messages" aria-pressed="false">
+              Messages
+            </button>
           </div>
-          <span class="brand-name">MELK-OA10</span>
-        </div>
 
-        <div class="top-bar-actions">
+          <!-- Font Switcher -->
+          <div class="pill-group" role="group" aria-label="Lyric font family">
+            <button type="button" class="pill-btn is-active" data-font-choice="sans" aria-pressed="true">
+              Sans
+            </button>
+            <button type="button" class="pill-btn" data-font-choice="serif" aria-pressed="false">
+              Serif
+            </button>
+            <button type="button" class="pill-btn" data-font-choice="mono" aria-pressed="false">
+              Mono
+            </button>
+          </div>
+
+          <!-- Text Size: 80%-140% -->
+          <div class="pill-group pill-stepper" role="group" aria-label="Lyric text size">
+            <button
+              id="size-dec-btn"
+              type="button"
+              class="pill-icon-btn"
+              aria-label="Decrease lyric text size"
+              title="Decrease text size"
+            >
+              &minus;
+            </button>
+            <span id="size-value" class="pill-readout mono">100%</span>
+            <button
+              id="size-inc-btn"
+              type="button"
+              class="pill-icon-btn"
+              aria-label="Increase lyric text size"
+              title="Increase text size"
+            >
+              +
+            </button>
+          </div>
+
+          <!-- Aesthetics Toggle: Album vs White -->
+          <div class="pill-group" role="group" aria-label="Color aesthetic">
+            <button type="button" class="pill-btn is-active" data-aesthetic-choice="album" aria-pressed="true">
+              Album
+            </button>
+            <button type="button" class="pill-btn" data-aesthetic-choice="white" aria-pressed="false">
+              White
+            </button>
+          </div>
+
+          <!-- Timing Nudge Pill -->
+          <div class="pill-group pill-stepper" role="group" aria-label="Lyric timing offset">
+            <button
+              id="nudge-back-btn"
+              type="button"
+              class="pill-btn mono"
+              title="Delay lyrics earlier (-0.1s)"
+            >
+              -0.1s
+            </button>
+            <button
+              id="nudge-reset-btn"
+              type="button"
+              class="pill-readout pill-reset-btn mono"
+              title="Reset timing offset to 0.0s"
+            >
+              0.0s
+            </button>
+            <button
+              id="nudge-fwd-btn"
+              type="button"
+              class="pill-btn mono"
+              title="Advance lyrics (+0.1s)"
+            >
+              +0.1s
+            </button>
+          </div>
           <div id="ble-pill" class="ble-pill" data-status="disconnected" role="status" aria-live="polite">
             <span class="ble-indicator" aria-hidden="true"></span>
             <span id="ble-text">MELK-OA10 42 · Disconnected</span>
@@ -51,7 +140,7 @@
             </svg>
             <span id="zen-toggle-label">Zen Lyrics</span>
           </button>
-        </div>
+        </nav>
       </header>
 
       <main class="stage-grid">
@@ -99,8 +188,40 @@
           <!-- Interactive 4-Swatch Palette Pills -->
           <section class="palette-section" aria-label="Extracted color palette">
             <div class="palette-header">
-              <span class="micro-label">Palette</span>
-              <span id="active-hex-pill" class="active-hex-pill mono">#FFA050</span>
+              <div class="palette-header-left">
+                <span class="micro-label">Palette</span>
+                <div class="pill-group palette-target-toggle" role="group" aria-label="Swatch assignment target">
+                  <button
+                    type="button"
+                    class="pill-btn is-active"
+                    data-swatch-target="primary"
+                    aria-pressed="true"
+                    title="Click swatches to set Primary (1°) color"
+                  >
+                    1° Primary
+                  </button>
+                  <button
+                    type="button"
+                    class="pill-btn"
+                    data-swatch-target="secondary"
+                    aria-pressed="false"
+                    title="Click swatches to set Secondary (2°) color (or Shift+click)"
+                  >
+                    2° Secondary
+                  </button>
+                </div>
+              </div>
+              <div class="palette-header-right">
+                <button
+                  id="motion-quick-pill"
+                  type="button"
+                  class="motion-quick-pill"
+                  title="Cycle physical rope motion (Static / 2-Color Drift / Beat Sync)"
+                >
+                  2-Color Drift
+                </button>
+                <span id="active-hex-pill" class="active-hex-pill mono">#FFA050</span>
+              </div>
             </div>
             <div id="swatch-grid" class="swatch-grid" role="group" aria-label="Extracted color swatches"></div>
           </section>
@@ -183,6 +304,43 @@
                 </div>
 
                 <div class="control-group">
+                  <div class="control-label-row">
+                    <span class="control-label" id="rope-motion-label">Rope Motion</span>
+                  </div>
+                  <div class="pill-group segmented-control" role="group" aria-labelledby="rope-motion-label">
+                    <button type="button" class="pill-btn" data-motion-choice="static" aria-pressed="false">
+                      Static
+                    </button>
+                    <button type="button" class="pill-btn is-active" data-motion-choice="gradient_drift" aria-pressed="true">
+                      2-Color Drift
+                    </button>
+                    <button type="button" class="pill-btn" data-motion-choice="beat_sync" aria-pressed="false">
+                      Beat Sync
+                    </button>
+                  </div>
+                </div>
+
+                <div id="drift-speed-group" class="control-group">
+                  <div class="control-label-row">
+                    <label class="control-label" for="drift-speed-slider">Drift Speed</label>
+                    <span id="drift-speed-value" class="control-value mono">6.0s</span>
+                  </div>
+                  <input
+                    id="drift-speed-slider"
+                    class="range-slider"
+                    type="range"
+                    min="2000"
+                    max="12000"
+                    step="250"
+                    value="6000"
+                  />
+                  <div class="range-scale-labels">
+                    <span>Fast</span>
+                    <span>Slow</span>
+                  </div>
+                </div>
+
+                <div class="control-group">
                   <div class="color-picker-row">
                     <div class="color-picker-meta">
                       <label class="color-picker-title" for="custom-color-input">Custom Color</label>
@@ -207,13 +365,70 @@
           </section>
         </aside>
 
-        <!-- Right Column: Real-Time Synced Lyrics Stage -->
+        <!-- Right Column: Real-Time Kinetic Lyrics Stage -->
         <section class="lyrics-stage" aria-label="Synced Lyrics">
           <div id="lyrics-scroller" class="lyrics-scroller" tabindex="0">
             <div id="lyrics-container" class="lyrics-container"></div>
           </div>
         </section>
       </main>
+
+      <!-- Subtle Hoverable Hardware Pill in Zen Mode -->
+      <div id="zen-hardware-pill" class="zen-hardware-pill" aria-label="Zen mode light controls">
+        <button
+          id="zen-hw-toggle"
+          type="button"
+          class="zen-hw-trigger"
+          aria-expanded="false"
+          aria-controls="zen-hw-popover"
+          title="Light Controls"
+        >
+          <span id="zen-output-orb" class="output-orb" aria-hidden="true"></span>
+          <span id="zen-hw-summary" class="mono">ON · 100%</span>
+        </button>
+
+        <div id="zen-hw-popover" class="zen-hw-popover glass-panel" hidden>
+          <div class="zen-hw-row">
+            <button id="zen-power-btn" type="button" class="power-btn" aria-pressed="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
+                <line x1="12" y1="2" x2="12" y2="12" />
+              </svg>
+              <span id="zen-power-label">Power On</span>
+            </button>
+
+            <label class="toggle-row" for="zen-auto-sync-btn">
+              <span>Auto</span>
+              <button
+                id="zen-auto-sync-btn"
+                type="button"
+                class="switch-btn"
+                role="switch"
+                aria-checked="true"
+                aria-label="Toggle Auto-Sync in Zen mode"
+              >
+                <span class="switch-thumb" aria-hidden="true"></span>
+              </button>
+            </label>
+          </div>
+
+          <div class="control-group">
+            <div class="control-label-row">
+              <label class="control-label" for="zen-brightness-slider">Brightness</label>
+              <span id="zen-brightness-value" class="control-value mono">100%</span>
+            </div>
+            <input
+              id="zen-brightness-slider"
+              class="range-slider"
+              type="range"
+              min="0"
+              max="100"
+              step="1"
+              value="100"
+            />
+          </div>
+        </div>
+      </div>
     </div>
 
     <script src="./app.js" defer></script>
