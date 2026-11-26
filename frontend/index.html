@@ -140,6 +140,20 @@
             </svg>
             <span id="zen-toggle-label">Zen Lyrics</span>
           </button>
+
+          <button
+            id="minimal-toggle-btn"
+            type="button"
+            class="zen-btn"
+            aria-pressed="false"
+            title="Toggle Minimalist Mode (M)"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="3" />
+              <line x1="10" y1="4" x2="10" y2="20" />
+            </svg>
+            <span>Minimal</span>
+          </button>
         </nav>
       </header>
 
@@ -476,6 +490,20 @@
           </div>
         </div>
       </div>
+
+      <!-- Subtle Auto-Hiding Exit Pill in Minimalist Mode -->
+      <button
+        id="minimal-exit-pill"
+        type="button"
+        class="minimal-exit-pill"
+        title="Exit Minimalist Mode (Esc)"
+      >
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="18" y1="6" x2="6" y2="18" />
+          <line x1="6" y1="6" x2="18" y2="18" />
+        </svg>
+        <span>Exit Minimal (Esc)</span>
+      </button>
     </div>
 
     <script src="./app.js" defer></script>

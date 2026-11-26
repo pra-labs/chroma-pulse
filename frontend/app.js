@@ -13,6 +13,8 @@
     bleText: document.getElementById("ble-text"),
     zenToggleBtn: document.getElementById("zen-toggle-btn"),
     zenToggleLabel: document.getElementById("zen-toggle-label"),
+    minimalToggleBtn: document.getElementById("minimal-toggle-btn"),
+    minimalExitPill: document.getElementById("minimal-exit-pill"),
     playerBadge: document.getElementById("player-badge"),
     playerBadgeText: document.getElementById("player-badge-text"),
     artworkImg: document.getElementById("artwork-img"),
@@ -1020,11 +1022,70 @@
   }
 
   // ==========================================================================
-  // Zen Mode & Zen Hardware Pill
+  // Zen Mode, Minimalist Mode & Zen Hardware Pill
   // ==========================================================================
+  const MINIMAL_MODE_STORAGE_KEY = "melk_minimal_mode";
+  let minimalUiTimerId = null;
+
+  function clearMinimalUiTimer() {
+    if (minimalUiTimerId !== null) {
+      clearTimeout(minimalUiTimerId);
+      minimalUiTimerId = null;
+    }
+  }
+
+  function showMinimalExitUiTemporarily() {
+    if (!els.appShell.classList.contains("is-minimal")) return;
+    els.appShell.classList.add("is-minimal-ui-visible");
+    clearMinimalUiTimer();
+    minimalUiTimerId = setTimeout(() => {
+      minimalUiTimerId = null;
+      els.appShell.classList.remove("is-minimal-ui-visible");
+    }, 2000);
+  }
+
+  function applyMinimalMode(enabled) {
+    const isEnabled = Boolean(enabled);
+    if (isEnabled && els.appShell.dataset.zen === "true") {
+      toggleZenMode(false);
+    }
+
+    els.appShell.classList.toggle("is-minimal", isEnabled);
+    if (els.minimalToggleBtn) {
+      els.minimalToggleBtn.setAttribute("aria-pressed", String(isEnabled));
+    }
+    saveChoice(MINIMAL_MODE_STORAGE_KEY, String(isEnabled));
+
+    if (!isEnabled) {
+      clearMinimalUiTimer();
+      els.appShell.classList.remove("is-minimal-ui-visible");
+    }
+
+    requestAnimationFrame(() => {
+      if (lyricStyle === "constellation") {
+        measureAllConstellations();
+      }
+      if (activeLineIndex >= 0 && lyricLineEntries[activeLineIndex]) {
+        lyricLineEntries[activeLineIndex].node.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
+      }
+    });
+  }
+
+  function toggleMinimalMode(forceState) {
+    const current = els.appShell.classList.contains("is-minimal");
+    const next = typeof forceState === "boolean" ? forceState : !current;
+    applyMinimalMode(next);
+  }
+
   function toggleZenMode(forceState) {
     const current = els.appShell.dataset.zen === "true";
     const next = typeof forceState === "boolean" ? forceState : !current;
+    if (next && els.appShell.classList.contains("is-minimal")) {
+      applyMinimalMode(false);
+    }
     els.appShell.dataset.zen = String(next);
     els.zenToggleBtn.setAttribute("aria-pressed", String(next));
     els.zenToggleLabel.textContent = next ? "Exit Zen" : "Zen Lyrics";
@@ -1049,10 +1110,23 @@
   }
 
   els.zenToggleBtn.addEventListener("click", () => toggleZenMode());
+  els.minimalToggleBtn?.addEventListener("click", () => toggleMinimalMode());
+  els.minimalExitPill?.addEventListener("click", () => applyMinimalMode(false));
+
+  if (loadSavedChoice(MINIMAL_MODE_STORAGE_KEY, new Set(["true", "false"]), "false") === "true") {
+    applyMinimalMode(true);
+  }
+
+  document.addEventListener("mousemove", () => {
+    if (els.appShell.classList.contains("is-minimal")) {
+      showMinimalExitUiTemporarily();
+    }
+  });
 
   if (window.chromaDesktop && window.chromaDesktop.isElectron) {
     els.appShell.classList.add("is-electron");
     window.chromaDesktop.onToggleZen?.(() => toggleZenMode());
+    window.chromaDesktop.onToggleMinimal?.(() => toggleMinimalMode());
   }
 
   els.zenHwToggle.addEventListener("click", () => {
@@ -1065,11 +1139,19 @@
 
   document.addEventListener("keydown", (e) => {
     const tag = e.target && e.target.tagName;
-    if (tag === "INPUT" || tag === "TEXTAREA") return;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+
     if (e.key === "z" || e.key === "Z") {
       toggleZenMode();
-    } else if (e.key === "Escape" && els.appShell.dataset.zen === "true") {
-      toggleZenMode(false);
+    } else if (e.key === "m" || e.key === "M") {
+      toggleMinimalMode();
+    } else if (e.key === "Escape") {
+      if (els.appShell.classList.contains("is-minimal")) {
+        applyMinimalMode(false);
+      } else if (els.appShell.dataset.zen === "true") {
+        toggleZenMode(false);
+      }
     }
   });
 

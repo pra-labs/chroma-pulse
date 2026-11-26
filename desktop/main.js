@@ -339,6 +339,14 @@ function createTray() {
         }
       },
     },
+    {
+      label: "Toggle Minimalist Mode",
+      click: () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send("toggle-minimal");
+        }
+      },
+    },
     { type: "separator" },
     {
       label: "Light Power On/Off",

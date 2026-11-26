@@ -432,6 +432,67 @@ input:focus-visible,
   text-align: left;
 }
 
+/* ==========================================================================
+   Minimalist Mode (Album Art + Track Title/Artist + Synced Lyrics Only)
+   ========================================================================== */
+.app-shell.is-electron.is-minimal {
+  padding-top: 34px;
+}
+
+.app-shell.is-minimal .top-bar,
+.app-shell.is-minimal .track-status-row,
+.app-shell.is-minimal .track-album,
+.app-shell.is-minimal .progress-wrap,
+.app-shell.is-minimal .transport-bar,
+.app-shell.is-minimal .palette-section,
+.app-shell.is-minimal .hardware-dock,
+.app-shell.is-minimal #zen-hardware-pill,
+.app-shell.is-minimal #error-banner {
+  display: none !important;
+}
+
+.app-shell.is-minimal .stage-grid {
+  align-items: center;
+}
+
+.minimal-exit-pill {
+  position: fixed;
+  top: 20px;
+  right: 24px;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(16, 16, 22, 0.72);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  font-size: 0.76rem;
+  font-weight: 500;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 260ms ease, background 180ms ease, border-color 180ms ease;
+}
+
+.app-shell.is-electron.is-minimal .minimal-exit-pill {
+  top: 34px;
+}
+
+.minimal-exit-pill:hover,
+.minimal-exit-pill:focus-visible {
+  background: rgba(28, 28, 38, 0.88);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.app-shell.is-minimal.is-minimal-ui-visible .minimal-exit-pill {
+  opacity: 1;
+  pointer-events: auto;
+}
+
 @media (min-width: 961px) {
   html,
   body {
