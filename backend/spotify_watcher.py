@@ -271,3 +271,59 @@ class SpotifyWatcher:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=interval)
             except asyncio.TimeoutError:
                 pass
+
+
+_SPOTIFY_ACTIONS = {
+    "playpause": 'tell application "Spotify" to playpause',
+    "next": 'tell application "Spotify" to next track',
+    "previous": 'tell application "Spotify" to previous track',
+}
+
+
+async def control_spotify(action: str) -> bool:
+    """Send a playback control command to the macOS Spotify Desktop app."""
+    script = _SPOTIFY_ACTIONS.get(action)
+    if script is None:
+        logger.warning("Unknown Spotify control action: %s", action)
+        return False
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "osascript",
+            "-e",
+            script,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=3.0)
+    except (asyncio.TimeoutError, OSError) as exc:
+        logger.warning("Spotify control '%s' failed: %s", action, exc)
+        return False
+
+    if proc.returncode != 0:
+        err = stderr.decode("utf-8", errors="replace").strip()
+        logger.warning("Spotify control '%s' error: %s", action, err or f"exit {proc.returncode}")
+        return False
+    return True
+
+
+async def poll_spotify() -> Optional[TrackInfo]:
+    """Run a one-shot osascript poll of Spotify and return TrackInfo or None."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "osascript",
+            "-e",
+            _APPLESCRIPT,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=3.0)
+    except (asyncio.TimeoutError, OSError) as exc:
+        logger.warning("Spotify poll failed: %s", exc)
+        return None
+
+    if proc.returncode != 0:
+        err = stderr.decode("utf-8", errors="replace").strip()
+        logger.warning("osascript error: %s", err or f"exit {proc.returncode}")
+        return None
+
+    return parse_osascript_output(stdout.decode("utf-8", errors="replace"))

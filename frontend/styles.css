@@ -204,7 +204,7 @@ input:focus-visible,
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
   flex: 0 1 auto;
 }
@@ -257,9 +257,9 @@ input:focus-visible,
   background: transparent;
   color: var(--text-secondary);
   font-family: inherit;
-  font-size: 0.74rem;
+  font-size: 0.71rem;
   font-weight: 500;
-  padding: 5px 10px;
+  padding: 4px 8px;
   border-radius: 999px;
   cursor: pointer;
   line-height: 1.2;
@@ -283,17 +283,17 @@ input:focus-visible,
 }
 
 .pill-icon-btn {
-  padding: 5px 8px;
-  font-size: 0.85rem;
+  padding: 4px 7px;
+  font-size: 0.82rem;
   font-weight: 600;
 }
 
 .pill-readout {
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-weight: 600;
   color: var(--text-primary);
-  padding: 4px 7px;
-  min-width: 44px;
+  padding: 3px 6px;
+  min-width: 40px;
   text-align: center;
 }
 
@@ -311,16 +311,17 @@ input:focus-visible,
 .ble-pill {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
+  gap: 7px;
+  padding: 4px 10px;
   border-radius: 999px;
-  font-size: 0.76rem;
+  font-size: 0.71rem;
   font-weight: 500;
   background: rgba(255, 255, 255, 0.07);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   border: 1px solid var(--border-subtle);
   color: var(--text-primary);
+  white-space: nowrap;
 }
 
 .ble-indicator {
@@ -367,10 +368,10 @@ input:focus-visible,
 .zen-btn {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 6px 13px;
+  gap: 6px;
+  padding: 5px 10px;
   border-radius: 999px;
-  font-size: 0.76rem;
+  font-size: 0.71rem;
   font-weight: 600;
   color: var(--text-primary);
   background: rgba(255, 255, 255, 0.08);
@@ -378,6 +379,7 @@ input:focus-visible,
   -webkit-backdrop-filter: blur(18px);
   border: 1px solid var(--border-subtle);
   cursor: pointer;
+  white-space: nowrap;
   transition: background-color 180ms ease, border-color 180ms ease, transform 150ms ease;
 }
 
@@ -430,6 +432,22 @@ input:focus-visible,
   text-align: left;
 }
 
+@media (min-width: 961px) {
+  html,
+  body {
+    overflow: hidden;
+  }
+
+  .app-shell {
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  .app-shell.is-electron .top-bar {
+    padding-left: 72px;
+  }
+}
+
 @media (max-width: 1040px) {
   .top-bar {
     justify-content: space-between;
@@ -443,6 +461,11 @@ input:focus-visible,
 }
 
 @media (max-width: 960px) {
+  html,
+  body {
+    overflow-y: auto;
+  }
+
   .app-shell {
     padding: 14px 16px 24px;
   }
@@ -750,6 +773,61 @@ input:focus-visible,
   margin-top: 6px;
   font-size: 0.72rem;
   color: var(--text-muted);
+}
+
+/* Minimal Glassmorphic Transport Controls */
+.transport-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.transport-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, transform 120ms ease;
+}
+
+.transport-btn:hover {
+  background: rgba(255, 255, 255, 0.13);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.transport-btn:active {
+  transform: scale(0.94);
+}
+
+.transport-btn:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+.transport-btn-primary {
+  width: 40px;
+  height: 40px;
+  background: rgba(255, 255, 255, 0.12);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28), 0 0 16px rgba(var(--accent-rgb), 0.18);
+}
+
+.transport-btn-primary:hover {
+  background: rgba(var(--accent-rgb), 0.24);
+  border-color: rgba(var(--accent-rgb), 0.55);
 }
 
 /* Interactive 4-Swatch Palette Pills */
@@ -1311,13 +1389,26 @@ input[type="color"].native-color-input::-webkit-color-swatch {
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
   padding: 36vh 14px;
 }
 
 .lyrics-scroller::-webkit-scrollbar {
-  display: none;
+  width: 6px;
+}
+
+.lyrics-scroller::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.lyrics-scroller::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+}
+
+.lyrics-scroller::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.26);
 }
 
 .lyrics-container {

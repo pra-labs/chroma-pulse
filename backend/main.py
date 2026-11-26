@@ -9,7 +9,7 @@ import math
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import Any, Literal, Optional, Union
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from backend.ble_manager import BLEManager, BleStatus
 from backend.color_engine import ColorEngine, DEFAULT_PALETTE, format_swatch, rgb_to_hex
 from backend.lyrics_engine import LyricsEngine
-from backend.spotify_watcher import SpotifyWatcher, TrackInfo
+from backend.spotify_watcher import SpotifyWatcher, TrackInfo, control_spotify, poll_spotify
 
 logging.basicConfig(
     level=logging.INFO,
@@ -54,6 +54,12 @@ class ControlPayload(BaseModel):
     lyric_offset_ms: Optional[int] = None
     lyric_offset_delta_ms: Optional[int] = None
     lyric_style: Optional[str] = None
+
+
+class PlaybackPayload(BaseModel):
+    """JSON payload accepted by POST /api/spotify/playback."""
+
+    action: Literal["playpause", "next", "previous"]
 
 
 def _parse_color(color: Union[str, list[int]]) -> tuple[int, int, int]:
@@ -527,6 +533,17 @@ async def get_status() -> dict[str, Any]:
 async def post_ble_reconnect() -> dict[str, Any]:
     """Trigger a manual BLE reconnect/rescan in the daemon."""
     await ble_manager.reconnect()
+    return state.snapshot()
+
+
+@app.post("/api/spotify/playback")
+async def post_spotify_playback(payload: PlaybackPayload) -> dict[str, Any]:
+    """Control Spotify playback and immediately refresh track state."""
+    await control_spotify(payload.action)
+    await asyncio.sleep(0.15)
+    info = await poll_spotify()
+    if info is not None:
+        await _on_track_change(info)
     return state.snapshot()
 
 

@@ -23,6 +23,11 @@
     progressFill: document.getElementById("progress-fill"),
     timeElapsed: document.getElementById("time-elapsed"),
     timeDuration: document.getElementById("time-duration"),
+    prevTrackBtn: document.getElementById("prev-track-btn"),
+    playPauseBtn: document.getElementById("play-pause-btn"),
+    playIcon: document.getElementById("play-icon"),
+    pauseIcon: document.getElementById("pause-icon"),
+    nextTrackBtn: document.getElementById("next-track-btn"),
     activeHexPill: document.getElementById("active-hex-pill"),
     swatchGrid: document.getElementById("swatch-grid"),
     swatchTargetBtns: Array.from(document.querySelectorAll("[data-swatch-target]")),
@@ -402,6 +407,13 @@
 
     const durationMs = typeof t.duration_ms === "number" ? t.duration_ms : 0;
     els.timeDuration.textContent = hasTrack && durationMs > 0 ? formatMs(durationMs) : "0:00";
+
+    const isPlaying = playerState === "playing";
+    if (els.playIcon && els.pauseIcon && els.playPauseBtn) {
+      els.playIcon.hidden = isPlaying;
+      els.pauseIcon.hidden = !isPlaying;
+      els.playPauseBtn.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
+    }
   }
 
   function renderPalette(palette, selectedIndex, secondaryIndex) {
@@ -1110,6 +1122,40 @@
     if (currentState) currentState.lyric_offset_ms = lyricOffsetMs;
     sendControl({ lyric_offset_delta_ms: 100 });
   });
+
+  // ==========================================================================
+  // Spotify Playback Transport Controls
+  // ==========================================================================
+  async function sendPlaybackAction(action, btn) {
+    if (btn) btn.disabled = true;
+    try {
+      const res = await fetch("/api/spotify/playback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      if (!res.ok) {
+        throw new Error(`Playback action failed (${res.status})`);
+      }
+      const data = await res.json();
+      showError("");
+      renderState(data && data.state ? data.state : data);
+    } catch (err) {
+      showError(err.message || "Failed to control Spotify playback.");
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  if (els.prevTrackBtn) {
+    els.prevTrackBtn.addEventListener("click", () => sendPlaybackAction("previous", els.prevTrackBtn));
+  }
+  if (els.playPauseBtn) {
+    els.playPauseBtn.addEventListener("click", () => sendPlaybackAction("playpause", els.playPauseBtn));
+  }
+  if (els.nextTrackBtn) {
+    els.nextTrackBtn.addEventListener("click", () => sendPlaybackAction("next", els.nextTrackBtn));
+  }
 
   // ==========================================================================
   // Collapsible Hardware Dock & BLE Controls

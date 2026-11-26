@@ -182,6 +182,47 @@
                   <span id="time-duration">0:00</span>
                 </div>
               </div>
+
+              <!-- Minimal Glassmorphic Transport Controls -->
+              <div class="transport-bar" role="group" aria-label="Spotify playback controls">
+                <button
+                  id="prev-track-btn"
+                  type="button"
+                  class="transport-btn"
+                  aria-label="Previous track"
+                  title="Previous track"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M6 5a1 1 0 0 1 1 1v12a1 1 0 1 1-2 0V6a1 1 0 0 1 1-1zm3.4 7.8a1 1 0 0 1 0-1.6l8.5-6A1 1 0 0 1 19.5 6v12a1 1 0 0 1-1.6.8l-8.5-6z" />
+                  </svg>
+                </button>
+                <button
+                  id="play-pause-btn"
+                  type="button"
+                  class="transport-btn transport-btn-primary"
+                  aria-label="Play"
+                  title="Play / Pause"
+                >
+                  <svg id="play-icon" width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M8 5.14a1 1 0 0 1 1.52-.85l10.2 6.86a1 1 0 0 1 0 1.66l-10.2 6.86A1 1 0 0 1 8 18.86V5.14z" />
+                  </svg>
+                  <svg id="pause-icon" width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" hidden>
+                    <rect x="6" y="4.5" width="4.5" height="15" rx="1.2" />
+                    <rect x="13.5" y="4.5" width="4.5" height="15" rx="1.2" />
+                  </svg>
+                </button>
+                <button
+                  id="next-track-btn"
+                  type="button"
+                  class="transport-btn"
+                  aria-label="Next track"
+                  title="Next track"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M18 5a1 1 0 0 0-1 1v12a1 1 0 1 0 2 0V6a1 1 0 0 0-1-1zm-3.4 7.8a1 1 0 0 0 0-1.6l-8.5-6A1 1 0 0 0 4.5 6v12a1 1 0 0 0 1.6.8l8.5-6z" />
+                  </svg>
+                </button>
+              </div>
             </div>
           </section>
 

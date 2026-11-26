@@ -22,7 +22,7 @@ let backendProcess = null;
 let isQuitting = false;
 let boundsSaveTimer = null;
 
-const DEFAULT_BOUNDS = { width: 1280, height: 820 };
+const DEFAULT_BOUNDS = { width: 1360, height: 840 };
 
 function getWindowBoundsPath() {
   return path.join(app.getPath("userData"), "window-bounds.json");
