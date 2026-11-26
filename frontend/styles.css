@@ -151,8 +151,37 @@ input:focus-visible,
   flex-direction: column;
 }
 
+.electron-drag-strip {
+  display: none;
+}
+
 .app-shell.is-electron {
   padding-top: 34px;
+}
+
+.app-shell.is-electron .electron-drag-strip {
+  display: block;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 36px;
+  -webkit-app-region: drag;
+  z-index: 4;
+}
+
+.app-shell.is-electron .top-bar {
+  position: relative;
+  z-index: 10;
+  -webkit-app-region: drag;
+}
+
+.app-shell.is-electron .top-bar button,
+.app-shell.is-electron .top-bar .pill-group,
+.app-shell.is-electron .top-bar .ble-pill,
+.app-shell.is-electron .top-bar .zen-btn,
+.app-shell.is-electron .minimal-exit-pill {
+  -webkit-app-region: no-drag;
 }
 
 .top-bar {
