@@ -9,4 +9,7 @@ if [[ -f ".venv/bin/activate" ]]; then
   source ".venv/bin/activate"
 fi
 
+pkill -f "uvicorn backend.main:app" 2>/dev/null || true
+pkill -f "melk --daemon" 2>/dev/null || true
+
 exec uvicorn backend.main:app --host 0.0.0.0 --port 8765

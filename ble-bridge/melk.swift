@@ -159,8 +159,10 @@ class DaemonController: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     private var writeChar: CBCharacteristic?
 
     private var backoffSeconds: Double = 1.0
-    private let maxBackoffSeconds: Double = 16.0
+    private let maxBackoffSeconds: Double = 10.0
     private var reconnectScheduled = false
+    private var reconnectWorkItem: DispatchWorkItem?
+    private var scanTimer: DispatchSourceTimer?
     private var isShuttingDown = false
 
     private var currentRGB: (UInt8, UInt8, UInt8) = (255, 255, 255)
@@ -195,7 +197,10 @@ class DaemonController: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
         bleQueue.async { [weak self] in
             guard let self = self else { return }
             self.isShuttingDown = true
-            self.cancelFade()
+            self.cancelAllTimers()
+            if self.central.state == .poweredOn, self.central.isScanning {
+                self.central.stopScan()
+            }
             if let p = self.target {
                 self.central.cancelPeripheralConnection(p)
             }
@@ -205,31 +210,72 @@ class DaemonController: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
 
     private func connectOrScan() {
         guard !isShuttingDown, central.state == .poweredOn else { return }
-        reconnectScheduled = false
-        emit("STATUS connecting")
+        cancelReconnectTimer()
+        cancelScanTimer()
+        emit("STATE:scanning")
         if let p = central.retrievePeripherals(withIdentifiers: [targetUUID]).first {
             self.target = p
             p.delegate = self
             central.connect(p, options: nil)
         } else {
-            central.scanForPeripherals(withServices: nil, options: nil)
+            startScanWithTimeout()
         }
     }
 
+    private func startScanWithTimeout() {
+        guard !isShuttingDown, central.state == .poweredOn else { return }
+        cancelScanTimer()
+        central.scanForPeripherals(withServices: nil, options: nil)
+        let timer = DispatchSource.makeTimerSource(queue: bleQueue)
+        timer.schedule(deadline: .now() + 8.0)
+        timer.setEventHandler { [weak self] in
+            guard let self = self, !self.isShuttingDown else { return }
+            self.cancelScanTimer()
+            if self.central.state == .poweredOn, self.central.isScanning {
+                self.central.stopScan()
+            }
+            emit("STATE:disconnected")
+            self.scheduleReconnect()
+        }
+        self.scanTimer = timer
+        timer.resume()
+    }
+
     private func scheduleReconnect() {
-        guard !isShuttingDown, !reconnectScheduled else { return }
+        guard !isShuttingDown, !reconnectScheduled, central.state == .poweredOn else { return }
         reconnectScheduled = true
         let delay = backoffSeconds
         backoffSeconds = min(maxBackoffSeconds, backoffSeconds * 2.0)
-        emit("STATUS reconnecting")
-        bleQueue.asyncAfter(deadline: .now() + delay) { [weak self] in
-            self?.connectOrScan()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, !self.isShuttingDown else { return }
+            self.reconnectScheduled = false
+            self.reconnectWorkItem = nil
+            self.connectOrScan()
         }
+        reconnectWorkItem = work
+        bleQueue.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private func cancelFade() {
         fadeTimer?.cancel()
         fadeTimer = nil
+    }
+
+    private func cancelScanTimer() {
+        scanTimer?.cancel()
+        scanTimer = nil
+    }
+
+    private func cancelReconnectTimer() {
+        reconnectWorkItem?.cancel()
+        reconnectWorkItem = nil
+        reconnectScheduled = false
+    }
+
+    private func cancelAllTimers() {
+        cancelFade()
+        cancelScanTimer()
+        cancelReconnectTimer()
     }
 
     private func writeBytes(_ bytes: [UInt8]) -> Bool {
@@ -346,6 +392,16 @@ class DaemonController: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
             timer.resume()
             emit("OK")
 
+        case "RECONNECT":
+            cancelReconnectTimer()
+            cancelScanTimer()
+            if central.state == .poweredOn, central.isScanning {
+                central.stopScan()
+            }
+            backoffSeconds = 1.0
+            connectOrScan()
+            emit("OK")
+
         default:
             emit("ERR unknown command: \(cmd)")
         }
@@ -354,18 +410,32 @@ class DaemonController: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     // MARK: CBCentralManagerDelegate
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        if central.state == .poweredOn {
+        switch central.state {
+        case .poweredOn:
+            cancelAllTimers()
+            backoffSeconds = 1.0
             connectOrScan()
-        } else if central.state == .unauthorized || central.state == .poweredOff {
-            cancelFade()
+        case .poweredOff:
+            cancelAllTimers()
             writeChar = nil
-            emit("STATUS disconnected")
+            emit("STATE:bt_off")
+        case .unauthorized:
+            cancelAllTimers()
+            writeChar = nil
+            emit("STATE:bt_unauthorized")
+        case .unsupported:
+            cancelAllTimers()
+            writeChar = nil
+            emit("STATE:bt_off")
+        default:
+            break
         }
     }
 
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
         let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name ?? ""
         if name.contains("MELK") {
+            cancelScanTimer()
             central.stopScan()
             self.target = peripheral
             peripheral.delegate = self
@@ -380,14 +450,14 @@ class DaemonController: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         cancelFade()
         writeChar = nil
-        emit("STATUS disconnected")
+        emit("STATE:disconnected")
         scheduleReconnect()
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         cancelFade()
         writeChar = nil
-        emit("STATUS disconnected")
+        emit("STATE:disconnected")
         scheduleReconnect()
     }
 
@@ -408,7 +478,7 @@ class DaemonController: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
         }
         self.writeChar = ch
         self.backoffSeconds = 1.0
-        emit("STATUS connected")
+        emit("STATE:connected")
     }
 }
 

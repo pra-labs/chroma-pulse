@@ -33,6 +33,7 @@
     outputRgb: document.getElementById("output-rgb"),
     powerBtn: document.getElementById("power-btn"),
     powerLabel: document.getElementById("power-label"),
+    reconnectBtn: document.getElementById("reconnect-btn"),
     autoSyncBtn: document.getElementById("auto-sync-btn"),
     brightnessSlider: document.getElementById("brightness-slider"),
     brightnessValue: document.getElementById("brightness-value"),
@@ -230,10 +231,10 @@
   const MOTION_CYCLE = ["gradient_drift", "beat_sync", "static"];
 
   function applyLightMotion(motion) {
-    const next = VALID_MOTIONS.has(motion) ? motion : "gradient_drift";
+    const next = VALID_MOTIONS.has(motion) ? motion : "static";
     if (els.motionQuickPill) {
     els.motionQuickPill.addEventListener("click", () => {
-      const cur = (currentState && currentState.light_motion) || "gradient_drift";
+      const cur = (currentState && currentState.light_motion) || "static";
       const idx = MOTION_CYCLE.indexOf(cur);
       const next = MOTION_CYCLE[(idx + 1) % MOTION_CYCLE.length];
       applyLightMotion(next);
@@ -250,7 +251,7 @@
       btn.setAttribute("aria-pressed", String(active));
     });
     if (els.motionQuickPill) {
-      els.motionQuickPill.textContent = MOTION_LABELS[next] || "2-Color Drift";
+      els.motionQuickPill.textContent = MOTION_LABELS[next] || "Static";
     }
   }
 
@@ -347,15 +348,19 @@
     els.outputRgb.textContent = `RGB(${r}, ${g}, ${b})`;
   }
 
-  function renderBleStatus(status) {
+  function renderBleStatus(status, detail) {
     const normalized = status || "disconnected";
     els.blePill.dataset.status = normalized;
     if (normalized === "connected") {
-      els.bleText.textContent = "MELK-OA10 42 · Connected";
+      els.bleText.textContent = detail || "MELK-OA10 42 · Connected";
+    } else if (normalized === "scanning") {
+      els.bleText.textContent = detail || "Light Unplugged / Scanning…";
+    } else if (normalized === "bt_off") {
+      els.bleText.textContent = detail || "Bluetooth Off";
     } else if (normalized === "reconnecting") {
-      els.bleText.textContent = "MELK-OA10 42 · Reconnecting";
+      els.bleText.textContent = detail || "MELK-OA10 42 · Reconnecting";
     } else {
-      els.bleText.textContent = "MELK-OA10 42 · Disconnected";
+      els.bleText.textContent = detail || "Disconnected";
     }
   }
 
@@ -804,7 +809,7 @@
       applyOffsetReadout(state.lyric_offset_ms);
     }
 
-    renderBleStatus(state.ble_status);
+    renderBleStatus(state.ble_status, state.ble_detail);
     renderAmbient(state.active_hex, state.active_rgb, state.power);
     renderTrack(state.track);
     renderPalette(state.palette, state.selected_swatch_index, state.secondary_swatch_index);
@@ -1137,6 +1142,28 @@
   els.powerBtn.addEventListener("click", handlePowerToggle);
   els.zenPowerBtn.addEventListener("click", handlePowerToggle);
 
+  if (els.reconnectBtn) {
+    els.reconnectBtn.addEventListener("click", async () => {
+      els.reconnectBtn.disabled = true;
+      const originalLabel = els.reconnectBtn.textContent;
+      els.reconnectBtn.textContent = "Reconnecting…";
+      try {
+        const res = await fetch("/api/ble/reconnect", { method: "POST" });
+        if (!res.ok) {
+          throw new Error(`Reconnect failed (${res.status})`);
+        }
+        const data = await res.json();
+        showError("");
+        renderState(data && data.state ? data.state : data);
+      } catch (err) {
+        showError(err.message || "Failed to reconnect Bluetooth light.");
+      } finally {
+        els.reconnectBtn.disabled = false;
+        els.reconnectBtn.textContent = originalLabel;
+      }
+    });
+  }
+
   els.autoSyncBtn.addEventListener("click", handleAutoSyncToggle);
   els.zenAutoSyncBtn.addEventListener("click", handleAutoSyncToggle);
 
@@ -1195,7 +1222,7 @@
 
   if (els.motionQuickPill) {
     els.motionQuickPill.addEventListener("click", () => {
-      const cur = (currentState && currentState.light_motion) || "gradient_drift";
+      const cur = (currentState && currentState.light_motion) || "static";
       const idx = MOTION_CYCLE.indexOf(cur);
       const next = MOTION_CYCLE[(idx + 1) % MOTION_CYCLE.length];
       applyLightMotion(next);

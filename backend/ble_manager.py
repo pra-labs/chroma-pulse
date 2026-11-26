@@ -9,22 +9,39 @@ from typing import Awaitable, Callable, Literal, Optional
 
 logger = logging.getLogger(__name__)
 
-BleStatus = Literal["connected", "reconnecting", "disconnected"]
+BleStatus = Literal["connected", "scanning", "bt_off", "disconnected"]
 MELK_BIN = os.environ.get("MELK_BIN_PATH") or "/Users/abhipro/.local/bin/melk"
+
+DEFAULT_BLE_DETAILS: dict[BleStatus, str] = {
+    "connected": "Connected: MELK-OA10 42",
+    "scanning": "Light unplugged / scanning…",
+    "bt_off": "Bluetooth is turned off",
+    "disconnected": "Light disconnected",
+}
+
+
+def parse_ble_state(line: str) -> Optional[tuple[BleStatus, str]]:
+    """Infer BLE connection state and human-readable detail from a daemon stdout line."""
+    lower = line.strip().lower()
+    if not lower:
+        return None
+    if lower.startswith("state:bt_off"):
+        return ("bt_off", "Bluetooth is turned off")
+    if lower.startswith("state:bt_unauthorized"):
+        return ("bt_off", "Bluetooth permission required")
+    if lower.startswith("state:scanning") or "reconnecting" in lower or "scanning" in lower or "connecting" in lower:
+        return ("scanning", "Light unplugged / scanning…")
+    if lower.startswith("state:disconnected") or "not connected" in lower or "disconnected" in lower:
+        return ("disconnected", "Light disconnected")
+    if lower.startswith("state:connected") or lower == "status connected" or lower == "connected" or "ready" in lower:
+        return ("connected", "Connected: MELK-OA10 42")
+    return None
 
 
 def parse_ble_status(line: str) -> Optional[BleStatus]:
     """Infer BLE connection state from a daemon stdout line."""
-    lower = line.strip().lower()
-    if not lower:
-        return None
-    if "reconnecting" in lower or "scanning" in lower or "connecting" in lower:
-        return "reconnecting"
-    if "not connected" in lower or "disconnected" in lower:
-        return "disconnected"
-    if lower == "status connected" or lower == "connected" or "ready" in lower:
-        return "connected"
-    return None
+    parsed = parse_ble_state(line)
+    return parsed[0] if parsed else None
 
 
 class BLEManager:
@@ -32,12 +49,13 @@ class BLEManager:
 
     def __init__(
         self,
-        on_status_change: Optional[Callable[[BleStatus], Awaitable[None]]] = None,
+        on_status_change: Optional[Callable[[BleStatus, str], Awaitable[None]]] = None,
         melk_path: Optional[str] = None,
     ) -> None:
         self._melk_path = melk_path or os.environ.get("MELK_BIN_PATH") or MELK_BIN
         self._on_status_change = on_status_change
         self._status: BleStatus = "disconnected"
+        self._detail: str = DEFAULT_BLE_DETAILS["disconnected"]
         self._proc: Optional[asyncio.subprocess.Process] = None
         self._supervisor_task: Optional[asyncio.Task[None]] = None
         self._stop_event = asyncio.Event()
@@ -48,14 +66,21 @@ class BLEManager:
         """Current BLE connection state."""
         return self._status
 
-    async def _set_status(self, new_status: BleStatus) -> None:
-        if new_status == self._status:
+    @property
+    def detail(self) -> str:
+        """Human-readable BLE connection detail."""
+        return self._detail
+
+    async def _set_status(self, new_status: BleStatus, detail: Optional[str] = None) -> None:
+        resolved_detail = detail if detail is not None else DEFAULT_BLE_DETAILS[new_status]
+        if new_status == self._status and resolved_detail == self._detail:
             return
         self._status = new_status
-        logger.info("BLE status -> %s", new_status)
+        self._detail = resolved_detail
+        logger.info("BLE status -> %s (%s)", new_status, resolved_detail)
         if self._on_status_change:
             try:
-                await self._on_status_change(new_status)
+                await self._on_status_change(new_status, resolved_detail)
             except Exception as exc:
                 logger.warning("BLE status callback error: %s", exc)
 
@@ -91,6 +116,19 @@ class BLEManager:
             self._supervisor_task = None
         await self._set_status("disconnected")
 
+    async def shutdown_with_off(self) -> None:
+        """Send OFF to the LED strip, allow BLE transmission, and stop the daemon cleanly."""
+        proc = self._proc
+        if proc and proc.returncode is None and proc.stdin is not None:
+            async with self._write_lock:
+                try:
+                    proc.stdin.write(b"OFF\n")
+                    await proc.stdin.drain()
+                except (BrokenPipeError, ConnectionResetError, ProcessLookupError):
+                    pass
+            await asyncio.sleep(0.15)
+        await self.stop()
+
     async def _read_stream(self, stream: Optional[asyncio.StreamReader], is_stderr: bool = False) -> None:
         """Read lines from stdout/stderr until EOF."""
         if stream is None:
@@ -106,9 +144,9 @@ class BLEManager:
                 logger.debug("melk stderr: %s", line)
             else:
                 logger.debug("melk stdout: %s", line)
-            parsed = parse_ble_status(line)
+            parsed = parse_ble_state(line)
             if parsed:
-                await self._set_status(parsed)
+                await self._set_status(parsed[0], parsed[1])
 
     async def _supervise(self) -> None:
         """Keep `melk --daemon` running, restarting with backoff if it crashes."""
@@ -117,7 +155,7 @@ class BLEManager:
         while not self._stop_event.is_set():
             started_at = loop.time()
             try:
-                await self._set_status("reconnecting")
+                await self._set_status("scanning", "Light unplugged / scanning…")
                 self._proc = await asyncio.create_subprocess_exec(
                     self._melk_path,
                     "--daemon",
@@ -157,6 +195,8 @@ class BLEManager:
 
     async def send_command(self, command: str) -> bool:
         """Write a single newline-terminated command to the daemon's stdin."""
+        if command.startswith(("RGB ", "FADE ")) and self._status != "connected":
+            return False
         async with self._write_lock:
             proc = self._proc
             if not proc or proc.returncode is not None or proc.stdin is None:
@@ -167,6 +207,15 @@ class BLEManager:
                 return True
             except (BrokenPipeError, ConnectionResetError, ProcessLookupError):
                 return False
+
+    async def reconnect(self) -> bool:
+        """Send RECONNECT to the running daemon, or start it if not running."""
+        proc = self._proc
+        if proc and proc.returncode is None:
+            await self._set_status("scanning", "Light unplugged / scanning…")
+            return await self.send_command("RECONNECT")
+        await self.start()
+        return True
 
     async def turn_on(self) -> bool:
         """Send ON command to the LED strip."""

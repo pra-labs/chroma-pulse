@@ -112,8 +112,9 @@ class AppState:
         self.lyric_style: str = "kinetic"
         self.selected_swatch_index: Optional[int] = 0
         self.secondary_swatch_index: Optional[int] = 1
-        self.light_motion: str = "gradient_drift"
+        self.light_motion: str = "static"
         self.drift_speed_ms: int = 6000
+        self.ble_detail: str = "Light unplugged / scanning…"
         self._subscribers: set[asyncio.Queue[str]] = set()
         self._lock = asyncio.Lock()
 
@@ -121,6 +122,7 @@ class AppState:
         """Return a JSON-serializable snapshot of the full application state."""
         return {
             "ble_status": self.ble_status,
+            "ble_detail": self.ble_detail,
             "power": self.power,
             "brightness": self.brightness,
             "saturation_boost": self.saturation_boost,
@@ -203,10 +205,33 @@ async def _apply_rgb(rgb: list[int] | tuple[int, int, int], fade: bool = True) -
             await ble_manager.set_rgb(r, g, b)
 
 
-async def _on_ble_status(status: BleStatus) -> None:
+async def _on_ble_status(status: BleStatus, detail: str) -> None:
+    should_sync_on_connect = False
+    brightness = 100
+    rgb = (255, 255, 255)
     async with state._lock:
+        prev_status = state.ble_status
         state.ble_status = status
+        state.ble_detail = detail
+        if (
+            status == "connected"
+            and prev_status != "connected"
+            and state.auto_sync
+            and state.power
+        ):
+            should_sync_on_connect = True
+            brightness = state.brightness
+            rgb = (
+                int(state.active_rgb[0]),
+                int(state.active_rgb[1]),
+                int(state.active_rgb[2]),
+            )
         state.broadcast()
+
+    if should_sync_on_connect:
+        await ble_manager.turn_on()
+        await ble_manager.set_brightness(brightness)
+        await ble_manager.set_rgb(rgb[0], rgb[1], rgb[2])
 
 
 async def _on_track_change(info: TrackInfo) -> None:
@@ -216,14 +241,17 @@ async def _on_track_change(info: TrackInfo) -> None:
         prev_name = prev_track.get("name")
         prev_artist = prev_track.get("artist")
         prev_player_state = prev_track.get("player_state")
+        prev_artwork_url = prev_track.get("artwork_url")
 
         identity_changed = (info.id != prev_id) or (
             (info.name, info.artist) != (prev_name, prev_artist)
         )
+        artwork_changed = bool(info.artwork_url and info.artwork_url != prev_artwork_url)
         state.track = info.to_dict()
 
-        if identity_changed:
-            state.lyric_offset_ms = 0
+        if identity_changed or artwork_changed:
+            if identity_changed:
+                state.lyric_offset_ms = 0
             if not info.id:
                 state.lyrics = _empty_lyrics()
             else:
@@ -247,11 +275,15 @@ async def _on_track_change(info: TrackInfo) -> None:
                         )
                     return _empty_lyrics()
 
-                palette_res, lyrics_res = await asyncio.gather(
-                    _fetch_palette(),
-                    _fetch_lyrics(),
-                    return_exceptions=True,
-                )
+                if identity_changed:
+                    palette_res, lyrics_res = await asyncio.gather(
+                        _fetch_palette(),
+                        _fetch_lyrics(),
+                        return_exceptions=True,
+                    )
+                else:
+                    palette_res = await _fetch_palette()
+                    lyrics_res = state.lyrics
                 if isinstance(palette_res, Exception):
                     logger.warning("Palette fetch failed: %s", palette_res)
                 else:
@@ -266,7 +298,7 @@ async def _on_track_change(info: TrackInfo) -> None:
         transitioned_to_playing = (
             info.player_state == "playing" and prev_player_state != "playing"
         )
-        if identity_changed and state.auto_sync and state.palette:
+        if (identity_changed or artwork_changed) and state.auto_sync and state.palette:
             state.selected_swatch_index = 0
             _set_primary_rgb(state.palette[0]["rgb"])
             sec_idx = 1 if len(state.palette) > 1 else 0
@@ -276,7 +308,7 @@ async def _on_track_change(info: TrackInfo) -> None:
         if (
             state.auto_sync
             and info.player_state == "playing"
-            and (identity_changed or transitioned_to_playing)
+            and (identity_changed or artwork_changed or transitioned_to_playing)
             and state.palette
         ):
             state.selected_swatch_index = 0
@@ -479,7 +511,7 @@ async def lifespan(_app: FastAPI):
         except asyncio.CancelledError:
             pass
         await spotify_watcher.stop()
-        await ble_manager.stop()
+        await ble_manager.shutdown_with_off()
 
 
 app = FastAPI(title="Spotify Melk Sync", lifespan=lifespan)
@@ -488,6 +520,13 @@ app = FastAPI(title="Spotify Melk Sync", lifespan=lifespan)
 @app.get("/api/status")
 async def get_status() -> dict[str, Any]:
     """Return the full current application state."""
+    return state.snapshot()
+
+
+@app.post("/api/ble/reconnect")
+async def post_ble_reconnect() -> dict[str, Any]:
+    """Trigger a manual BLE reconnect/rescan in the daemon."""
+    await ble_manager.reconnect()
     return state.snapshot()
 
 

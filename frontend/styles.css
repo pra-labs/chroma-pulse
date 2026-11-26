@@ -335,10 +335,16 @@ input:focus-visible,
   box-shadow: 0 0 10px rgba(34, 197, 94, 0.75);
 }
 
-.ble-pill[data-status="reconnecting"] .ble-indicator {
+.ble-pill[data-status="reconnecting"] .ble-indicator,
+.ble-pill[data-status="scanning"] .ble-indicator {
   background-color: #f59e0b;
   box-shadow: 0 0 10px rgba(245, 158, 11, 0.75);
   animation: pulse-dot 1.2s ease-in-out infinite;
+}
+
+.ble-pill[data-status="bt_off"] .ble-indicator {
+  background-color: #f97316;
+  box-shadow: 0 0 10px rgba(249, 115, 22, 0.7);
 }
 
 .ble-pill[data-status="disconnected"] .ble-indicator {
@@ -988,6 +994,38 @@ input:focus-visible,
   background: rgba(239, 68, 68, 0.15);
   border-color: rgba(239, 68, 68, 0.4);
   color: #fca5a5;
+}
+
+.dock-row-reconnect {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 4px;
+}
+
+#reconnect-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease, opacity 180ms ease;
+}
+
+#reconnect-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+#reconnect-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
 }
 
 .toggle-row {

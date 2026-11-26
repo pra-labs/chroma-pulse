@@ -6,7 +6,7 @@ const {
   globalShortcut,
   nativeImage,
 } = require("electron");
-const { spawn } = require("child_process");
+const { spawn, spawnSync } = require("child_process");
 const fs = require("fs");
 const http = require("http");
 const os = require("os");
@@ -105,6 +105,39 @@ function resolvePythonExecutable(repoRoot) {
   return "python3";
 }
 
+function cleanupStaleProcesses() {
+  const targets = [
+    ["pkill", ["-f", "uvicorn backend.main:app"]],
+    ["pkill", ["-f", "melk --daemon"]],
+  ];
+  for (const [cmd, args] of targets) {
+    try {
+      spawnSync(cmd, args, { stdio: "ignore" });
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+
+  try {
+    const res = spawnSync("lsof", ["-ti", ":8765"], { encoding: "utf8" });
+    if (res.status === 0 && res.stdout) {
+      const pids = res.stdout.trim().split(/\s+/).filter(Boolean);
+      for (const pidStr of pids) {
+        const pid = Number(pidStr);
+        if (Number.isInteger(pid) && pid > 0 && pid !== process.pid) {
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch {
+            // Process already exited
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore lsof errors
+  }
+}
+
 async function ensureBackendRunning() {
   const alreadyUp = await checkBackendStatus(1000);
   if (alreadyUp) {
@@ -150,7 +183,7 @@ async function ensureBackendRunning() {
 
 function stopBackend() {
   if (!backendProcess || backendProcess.killed || backendProcess.exitCode !== null) {
-    return;
+    return Promise.resolve();
   }
 
   const proc = backendProcess;
@@ -158,25 +191,39 @@ function stopBackend() {
   backendProcess = null;
 
   if (!pid) {
-    return;
+    return Promise.resolve();
   }
 
-  try {
-    process.kill(-pid, "SIGTERM");
-  } catch {
-    return;
-  }
-
-  const forceTimer = setTimeout(() => {
-    if (proc.exitCode === null && !proc.killed) {
-      try {
-        process.kill(-pid, "SIGKILL");
-      } catch {
-        // Process group already exited
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (!settled) {
+        settled = true;
+        resolve();
       }
+    };
+
+    proc.once("exit", finish);
+
+    try {
+      process.kill(-pid, "SIGTERM");
+    } catch {
+      finish();
+      return;
     }
-  }, 2000);
-  forceTimer.unref();
+
+    const forceTimer = setTimeout(() => {
+      if (proc.exitCode === null && !proc.killed) {
+        try {
+          process.kill(-pid, "SIGKILL");
+        } catch {
+          // Process group already exited
+        }
+      }
+      finish();
+    }, 1000);
+    forceTimer.unref();
+  });
 }
 
 function createWindow() {
@@ -240,14 +287,26 @@ async function fetchStatusJson() {
   return res.json();
 }
 
-async function postControl(payload) {
-  const res = await fetch(CONTROL_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    throw new Error(`Control HTTP ${res.status}`);
+async function postControl(payload, timeoutMs = 0) {
+  const controller = timeoutMs > 0 ? new AbortController() : null;
+  const timer =
+    controller && timeoutMs > 0
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : null;
+  try {
+    const res = await fetch(CONTROL_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: controller ? controller.signal : undefined,
+    });
+    if (!res.ok) {
+      throw new Error(`Control HTTP ${res.status}`);
+    }
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
   }
 }
 
@@ -317,17 +376,38 @@ function createTray() {
   tray.setContextMenu(contextMenu);
 }
 
-app.whenReady().then(async () => {
-  await ensureBackendRunning();
-  createWindow();
-  createTray();
-
-  globalShortcut.register("CommandOrControl+Shift+L", () => {
-    toggleWindowVisibility();
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) {
+        mainWindow.restore();
+      }
+      mainWindow.show();
+      mainWindow.focus();
+    } else {
+      createWindow();
+    }
   });
-});
+
+  app.whenReady().then(async () => {
+    cleanupStaleProcesses();
+    await ensureBackendRunning();
+    createWindow();
+    createTray();
+
+    globalShortcut.register("CommandOrControl+Shift+L", () => {
+      toggleWindowVisibility();
+    });
+  });
+}
 
 app.on("activate", () => {
+  if (!gotSingleInstanceLock) {
+    return;
+  }
   if (mainWindow) {
     mainWindow.show();
     mainWindow.focus();
@@ -336,14 +416,27 @@ app.on("activate", () => {
   }
 });
 
-app.on("before-quit", () => {
-  isQuitting = true;
-  stopBackend();
+app.on("before-quit", async (event) => {
+  if (!isQuitting) {
+    event.preventDefault();
+    isQuitting = true;
+
+    try {
+      await postControl({ power: false }, 600);
+    } catch {
+      // Backend may already be down
+    }
+
+    await new Promise((r) => setTimeout(r, 200));
+    await stopBackend();
+    cleanupStaleProcesses();
+    globalShortcut.unregisterAll();
+    app.exit(0);
+  }
 });
 
 app.on("will-quit", () => {
   globalShortcut.unregisterAll();
-  stopBackend();
 });
 
 app.on("window-all-closed", () => {
