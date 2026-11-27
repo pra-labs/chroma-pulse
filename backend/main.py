@@ -178,6 +178,7 @@ class AppState:
         self.edge_mode: str = "music-reactive"
         self.edge_thickness: int = 28
         self.edge_opacity: float = 0.65
+        self._inactive_since: Optional[float] = None
         self._simulated: bool = False
         self.selected_swatch_index: Optional[int] = 0
         self.secondary_swatch_index: Optional[int] = 1
@@ -368,11 +369,28 @@ async def _on_track_change(info: TrackInfo, force_simulated: bool = False) -> No
         prev_player_state = prev_track.get("player_state")
         prev_artwork_url = prev_track.get("artwork_url")
 
+        if not force_simulated and info.player_state != "playing":
+            now_mono = time.monotonic()
+            if state._inactive_since is None:
+                state._inactive_since = now_mono
+            elif now_mono - state._inactive_since >= 8.0 and prev_player_state != "stopped":
+                state.track = TrackInfo(player_state="stopped", updated_at=info.updated_at).to_dict()
+                state.palette = [format_swatch(c) for c in DEFAULT_PALETTE]
+                state.lyrics = _empty_lyrics()
+                state.selected_swatch_index = 0
+                state.secondary_swatch_index = 1
+                _set_primary_rgb(DEFAULT_PALETTE[0])
+                _set_secondary_rgb(DEFAULT_PALETTE[1])
+                state.broadcast()
+                return
+        else:
+            state._inactive_since = None
+
         identity_changed = (info.id != prev_id) or (
             (info.name, info.artist) != (prev_name, prev_artist)
         )
         artwork_changed = bool(
-            (info.artwork_url and info.artwork_url != prev_artwork_url)
+            (info.artwork_url != prev_artwork_url)
             or (info.artwork_data and not prev_artwork_url)
         )
         track_dict = info.to_dict()
@@ -382,53 +400,36 @@ async def _on_track_change(info: TrackInfo, force_simulated: bool = False) -> No
             track_dict["artwork_url"] = f"/api/artwork/{info.id}"
         state.track = track_dict
 
+        lyrics_task: Optional[asyncio.Task[dict[str, Any]]] = None
         if identity_changed or artwork_changed:
+            # Invalidate previous track's palette immediately so stale colors never persist.
+            state.palette = [format_swatch(c) for c in DEFAULT_PALETTE]
             if identity_changed:
                 state.lyric_offset_ms = 0
             if not info.id:
                 state.lyrics = _empty_lyrics()
-                state.palette = [format_swatch(c) for c in DEFAULT_PALETTE]
             else:
-                async def _fetch_palette() -> list[dict[str, Any]]:
-                    if info.id and (info.artwork_data or info.artwork_url):
-                        return await color_engine.get_palette(
-                            info.id,
-                            info.artwork_url,
-                            min_saturation=state.saturation_boost,
-                            artwork_data=info.artwork_data,
-                        )
-                    return [format_swatch(c) for c in DEFAULT_PALETTE]
-
-                async def _fetch_lyrics() -> dict[str, Any]:
-                    if info.id and info.name:
-                        return await lyrics_engine.get_lyrics(
+                if identity_changed and info.name:
+                    lyrics_task = asyncio.create_task(
+                        lyrics_engine.get_lyrics(
                             track_id=info.id,
                             track_name=info.name,
                             artist_name=info.artist or "",
                             album_name=info.album or "",
                             duration_ms=getattr(info, "duration_ms", 0) or 0,
                         )
-                    return _empty_lyrics()
-
-                if identity_changed:
-                    palette_res, lyrics_res = await asyncio.gather(
-                        _fetch_palette(),
-                        _fetch_lyrics(),
-                        return_exceptions=True,
                     )
-                else:
-                    palette_res = await _fetch_palette()
-                    lyrics_res = state.lyrics
-                if isinstance(palette_res, Exception):
-                    logger.warning("Palette fetch failed: %s", palette_res)
-                else:
-                    state.palette = palette_res
 
-                if isinstance(lyrics_res, Exception):
-                    logger.warning("Lyrics fetch failed: %s", lyrics_res)
-                    state.lyrics = _empty_lyrics()
-                else:
-                    state.lyrics = lyrics_res
+                if info.artwork_data or info.artwork_url:
+                    try:
+                        state.palette = await color_engine.get_palette(
+                            info.id,
+                            info.artwork_url,
+                            min_saturation=state.saturation_boost,
+                            artwork_data=info.artwork_data,
+                        )
+                    except Exception as exc:
+                        logger.warning("Palette fetch failed: %s", exc)
 
         transitioned_to_playing = (
             info.player_state == "playing" and prev_player_state != "playing"
@@ -452,7 +453,16 @@ async def _on_track_change(info: TrackInfo, force_simulated: bool = False) -> No
             _set_secondary_rgb(state.palette[sec_idx]["rgb"])
             await _apply_rgb(state.palette[0]["rgb"], fade=True)
 
+        # Broadcast palette + active_hex immediately without waiting for LRCLIB lyrics.
         state.broadcast()
+
+        if lyrics_task is not None:
+            try:
+                state.lyrics = await lyrics_task
+            except Exception as exc:
+                logger.warning("Lyrics fetch failed: %s", exc)
+                state.lyrics = _empty_lyrics()
+            state.broadcast()
 
 
 ble_manager = BLEManager(

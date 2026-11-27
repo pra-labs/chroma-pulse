@@ -734,7 +734,8 @@ input:focus-visible,
 }
 
 .artwork-img[hidden],
-.backdrop-art[hidden] {
+.backdrop-art[hidden],
+.artwork-placeholder[hidden] {
   display: none !important;
 }
 

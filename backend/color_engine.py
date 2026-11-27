@@ -205,7 +205,7 @@ class ColorEngine:
             url,
             headers={"User-Agent": "chroma-pulse/1.0"},
         )
-        with urllib.request.urlopen(req, timeout=8.0) as resp:
+        with urllib.request.urlopen(req, timeout=4.0) as resp:
             return resp.read()
 
     async def _save_image_bytes(self, track_id: str, data: bytes) -> None:
@@ -238,31 +238,36 @@ class ColorEngine:
         artwork_data: Optional[bytes] = None,
     ) -> list[dict]:
         """Return 4 boosted {hex, rgb} swatches for the given track."""
-        if not track_id:
+        cache_key = (
+            hashlib.sha256(f"{track_id}|{artwork_url}".encode("utf-8")).hexdigest()[:24]
+            if (track_id and artwork_url)
+            else track_id
+        )
+        if not cache_key:
             raw_swatches = list(DEFAULT_PALETTE)
         elif artwork_data:
             try:
-                await self._save_image_bytes(track_id, artwork_data)
-                if track_id in self._raw_palette_cache:
-                    raw_swatches = self._raw_palette_cache[track_id]
+                await self._save_image_bytes(cache_key, artwork_data)
+                if cache_key in self._raw_palette_cache:
+                    raw_swatches = self._raw_palette_cache[cache_key]
                 else:
                     raw_swatches = await asyncio.to_thread(_extract_raw_swatches, artwork_data)
-                    self._raw_palette_cache[track_id] = raw_swatches
+                    self._raw_palette_cache[cache_key] = raw_swatches
             except Exception as exc:
-                logger.warning("Failed to extract palette from artwork_data for %s: %s", track_id, exc)
+                logger.warning("Failed to extract palette from artwork_data for %s: %s", cache_key, exc)
                 raw_swatches = list(DEFAULT_PALETTE)
-        elif track_id in self._raw_palette_cache:
-            raw_swatches = self._raw_palette_cache[track_id]
+        elif cache_key in self._raw_palette_cache:
+            raw_swatches = self._raw_palette_cache[cache_key]
         else:
             try:
-                image_bytes = await self._get_image_bytes(track_id, artwork_url)
+                image_bytes = await self._get_image_bytes(cache_key, artwork_url)
                 if image_bytes:
                     raw_swatches = await asyncio.to_thread(_extract_raw_swatches, image_bytes)
-                    self._raw_palette_cache[track_id] = raw_swatches
+                    self._raw_palette_cache[cache_key] = raw_swatches
                 else:
                     raw_swatches = list(DEFAULT_PALETTE)
             except Exception as exc:
-                logger.warning("Failed to extract palette for %s: %s", track_id, exc)
+                logger.warning("Failed to extract palette for %s: %s", cache_key, exc)
                 raw_swatches = list(DEFAULT_PALETTE)
 
         return [

@@ -1342,6 +1342,12 @@
   });
 
   if (els.artworkImg) {
+    els.artworkImg.addEventListener("load", () => {
+      els.artworkImg.hidden = false;
+      if (els.artworkPlaceholder) {
+        els.artworkPlaceholder.hidden = true;
+      }
+    });
     els.artworkImg.addEventListener("error", () => {
       els.artworkImg.hidden = true;
       els.artworkImg.removeAttribute("src");

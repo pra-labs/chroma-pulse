@@ -286,11 +286,16 @@ func queryMusicAppleScript() -> NowPlayingOutput? {
 
 func extractYouTubeVideoID(from urlString: String) -> String? {
     guard let url = URL(string: urlString), let host = url.host?.lowercased() else { return nil }
-    if host.contains("youtube.com"),
-       let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
-       let v = comps.queryItems?.first(where: { $0.name == "v" })?.value,
-       !v.isEmpty {
-        return v
+    if host.contains("youtube.com") {
+        if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+           let v = comps.queryItems?.first(where: { $0.name == "v" })?.value,
+           !v.isEmpty {
+            return v
+        }
+        let parts = url.path.split(separator: "/").map(String.init)
+        if parts.count >= 2 && (parts[0] == "shorts" || parts[0] == "embed" || parts[0] == "live") {
+            return parts[1].isEmpty ? nil : parts[1]
+        }
     }
     if host == "youtu.be" {
         let id = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -331,6 +336,7 @@ func parseBrowserMediaTitle(_ rawTitle: String) -> (title: String, artist: Strin
 func isMediaURL(_ url: String) -> Bool {
     let lower = url.lowercased()
     return lower.contains("youtube.com/watch")
+        || lower.contains("youtube.com/shorts/")
         || lower.contains("music.youtube.com")
         || lower.contains("youtu.be/")
         || lower.contains("open.spotify.com/")
@@ -387,7 +393,7 @@ func queryBrowserAppleScript() -> NowPlayingOutput? {
                     repeat with w in windows
                         repeat with t in tabs of w
                             set u to (URL of t as string)
-                            if u contains "youtube.com/watch" or u contains "music.youtube.com" or u contains "open.spotify.com" or u contains "soundcloud.com" or u contains "music.apple.com" then
+                            if u contains "youtube.com/watch" or u contains "youtube.com/shorts/" or u contains "music.youtube.com" or u contains "open.spotify.com" or u contains "soundcloud.com" or u contains "music.apple.com" then
                                 return (name of t as string) & "\(fieldSep)" & u
                             end if
                         end repeat
@@ -401,7 +407,7 @@ func queryBrowserAppleScript() -> NowPlayingOutput? {
                     repeat with w in windows
                         repeat with t in tabs of w
                             set u to (URL of t as string)
-                            if u contains "youtube.com/watch" or u contains "music.youtube.com" or u contains "open.spotify.com" or u contains "soundcloud.com" or u contains "music.apple.com" then
+                            if u contains "youtube.com/watch" or u contains "youtube.com/shorts/" or u contains "music.youtube.com" or u contains "open.spotify.com" or u contains "soundcloud.com" or u contains "music.apple.com" then
                                 return (title of t as string) & "\(fieldSep)" & u
                             end if
                         end repeat
