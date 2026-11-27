@@ -37,7 +37,8 @@ DRIFT_SPEED_MAX_MS = 12000
 MOTION_INTERVAL_SEC = 0.06  # ~16.7Hz (strictly <= 20Hz so FFF3 never saturates)
 VALID_LYRIC_STYLES = {"kinetic", "codestyle", "constellation", "messages"}
 VALID_LIGHT_MOTIONS = {"static", "gradient_drift", "beat_sync"}
-VALID_EDGE_MODES = {"off", "static", "breathing", "music-reactive"}
+VALID_EDGE_STYLES = {"all", "top", "reactive"}
+VALID_EDGE_MODES = {"off", "static", "breathing", "music-reactive"} | VALID_EDGE_STYLES
 LOOPBACK_DEVICE_KEYWORDS = ("blackhole", "loopback", "soundflower")
 
 
@@ -105,9 +106,11 @@ class EdgeLightPayload(BaseModel):
     """JSON payload accepted by POST /api/edge-light."""
 
     enabled: Optional[bool] = None
+    style: Optional[str] = None
     mode: Optional[str] = None
-    thickness: Optional[int] = Field(default=None, ge=12, le=48)
-    opacity: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    sizePx: Optional[int] = Field(default=None, ge=8, le=80)
+    thickness: Optional[int] = Field(default=None, ge=8, le=80)
+    opacity: Optional[float] = Field(default=None, ge=0.0, le=100.0)
 
 
 def _parse_color(color: Union[str, list[int]]) -> tuple[int, int, int]:
@@ -175,9 +178,9 @@ class AppState:
         self.zen_mode: bool = False
         self.minimal_mode: bool = False
         self.edge_enabled: bool = False
-        self.edge_mode: str = "music-reactive"
+        self.edge_style: str = "reactive"
         self.edge_thickness: int = 28
-        self.edge_opacity: float = 0.65
+        self.edge_opacity: int = 65
         self._inactive_since: Optional[float] = None
         self._simulated: bool = False
         self.selected_swatch_index: Optional[int] = 0
@@ -225,8 +228,8 @@ class AppState:
             "minimal_mode": self.minimal_mode,
             "edge_light": {
                 "enabled": self.edge_enabled,
-                "mode": self.edge_mode if self.edge_enabled else "off",
-                "thickness": self.edge_thickness,
+                "style": self.edge_style,
+                "sizePx": self.edge_thickness,
                 "opacity": self.edge_opacity,
             },
             "simulated": self._simulated,
@@ -880,29 +883,39 @@ async def post_ui_state(payload: UiStatePayload) -> dict[str, Any]:
 async def post_edge_light(payload: EdgeLightPayload) -> dict[str, Any]:
     """Configure system-wide multi-monitor Ambient Screen Edge Lighting."""
     async with state._lock:
-        if payload.mode is not None:
-            if payload.mode not in VALID_EDGE_MODES:
+        raw_style = payload.style if payload.style is not None else payload.mode
+        if raw_style is not None:
+            if raw_style not in VALID_EDGE_MODES:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"Invalid edge mode: {payload.mode}. Must be one of {sorted(VALID_EDGE_MODES)}",
+                    detail=f"Invalid edge style: {raw_style}. Must be one of {sorted(VALID_EDGE_STYLES)}",
                 )
-            if payload.mode == "off":
+            if raw_style == "off":
                 state.edge_enabled = False
+            elif raw_style in {"static", "all"}:
+                state.edge_style = "all"
+                if payload.enabled is None:
+                    state.edge_enabled = True
+            elif raw_style == "top":
+                state.edge_style = "top"
+                if payload.enabled is None:
+                    state.edge_enabled = True
             else:
-                state.edge_mode = payload.mode
+                state.edge_style = "reactive"
                 if payload.enabled is None:
                     state.edge_enabled = True
 
         if payload.enabled is not None:
             state.edge_enabled = bool(payload.enabled)
-            if state.edge_enabled and state.edge_mode == "off":
-                state.edge_mode = "music-reactive"
 
-        if payload.thickness is not None:
-            state.edge_thickness = max(12, min(48, int(payload.thickness)))
+        raw_size = payload.sizePx if payload.sizePx is not None else payload.thickness
+        if raw_size is not None:
+            state.edge_thickness = max(8, min(80, int(raw_size)))
 
         if payload.opacity is not None:
-            state.edge_opacity = round(max(0.0, min(1.0, float(payload.opacity))), 3)
+            val = float(payload.opacity)
+            pct = int(round(val * 100)) if val <= 1.0 else int(round(val))
+            state.edge_opacity = max(10, min(100, pct))
 
         state.broadcast()
         return state.snapshot()

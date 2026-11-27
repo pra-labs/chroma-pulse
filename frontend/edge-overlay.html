@@ -56,6 +56,16 @@
           opacity 420ms ease;
       }
 
+      .edge-primary.is-top-only {
+        box-shadow:
+          inset 0 var(--edge-thickness) var(--edge-spread) calc(var(--edge-thickness) * -0.35) rgba(var(--edge-c1), 0.82),
+          inset 0 calc(var(--edge-thickness) * 0.5) calc(var(--edge-spread) * 1.6) calc(var(--edge-thickness) * -0.5) rgba(var(--edge-c2), 0.45);
+      }
+
+      .edge-secondary.is-top-only {
+        opacity: 0 !important;
+      }
+
       .edge-layer.is-breathing {
         animation: edge-breathe 4.2s ease-in-out infinite;
       }
@@ -93,13 +103,15 @@
           if (!state) return;
           const edge = state.edge_light || {};
           const enabled = Boolean(edge.enabled);
-          const mode = edge.mode || "off";
-          const thickness = typeof edge.thickness === "number" ? Math.max(12, Math.min(48, edge.thickness)) : 28;
-          const baseOpacity = typeof edge.opacity === "number" ? Math.max(0, Math.min(1, edge.opacity)) : 0.65;
+          const style = edge.style || edge.mode || "reactive";
+          const rawSize = typeof edge.sizePx === "number" ? edge.sizePx : edge.thickness;
+          const thickness = typeof rawSize === "number" ? Math.max(8, Math.min(80, rawSize)) : 28;
+          const rawOpacity = typeof edge.opacity === "number" ? edge.opacity : 65;
+          const baseOpacity = rawOpacity > 1 ? Math.max(0.1, Math.min(1, rawOpacity / 100)) : Math.max(0, Math.min(1, rawOpacity));
           const playerState = state.track && state.track.player_state ? state.track.player_state : "stopped";
           const isIdle = playerState === "stopped" || !(state.track && state.track.name);
 
-          const c1 = mode === "music-reactive"
+          const c1 = style === "reactive"
             ? rgbToTriplet(state.active_rgb || state.primary_rgb, "255, 64, 129")
             : rgbToTriplet(state.primary_rgb, "255, 64, 129");
           const c2 = rgbToTriplet(state.secondary_rgb, "64, 196, 255");
@@ -110,8 +122,8 @@
           root.style.setProperty("--edge-spread", `${Math.round(thickness * 2.3)}px`);
 
           let targetOpacity = 0;
-          if (enabled && mode !== "off") {
-            if (mode === "static") {
+          if (enabled) {
+            if (style === "all" || style === "top") {
               targetOpacity = baseOpacity;
             } else {
               targetOpacity = isIdle ? 0 : baseOpacity;
@@ -119,7 +131,11 @@
           }
           root.style.setProperty("--edge-opacity", String(targetOpacity));
 
-          const breathing = enabled && mode === "breathing" && targetOpacity > 0;
+          const topOnly = style === "top";
+          primaryEl.classList.toggle("is-top-only", topOnly);
+          secondaryEl.classList.toggle("is-top-only", topOnly);
+
+          const breathing = enabled && style === "reactive" && targetOpacity > 0;
           primaryEl.classList.toggle("is-breathing", breathing);
           secondaryEl.classList.toggle("is-breathing", breathing);
         }

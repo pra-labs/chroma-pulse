@@ -47,7 +47,8 @@
     wledConnectBtn: document.getElementById("wled-connect-btn"),
     wledStatusBadge: document.getElementById("wled-status-badge"),
     edgeGlowBtn: document.getElementById("edge-glow-btn"),
-    edgeModeBtns: Array.from(document.querySelectorAll("[data-edge-mode]")),
+    edgeGlowStateLabel: document.getElementById("edge-glow-state-label"),
+    edgeStyleBtns: Array.from(document.querySelectorAll("[data-edge-style]")),
     edgeThicknessSlider: document.getElementById("edge-thickness-slider"),
     edgeThicknessValue: document.getElementById("edge-thickness-value"),
     edgeOpacitySlider: document.getElementById("edge-opacity-slider"),
@@ -937,18 +938,22 @@
       if (els.edgeGlowBtn) {
         els.edgeGlowBtn.setAttribute("aria-checked", String(edgeOn));
       }
-      const activeMode = edge.mode || "music-reactive";
-      els.edgeModeBtns.forEach((btn) => {
-        const isMatch = btn.dataset.edgeMode === activeMode;
+      if (els.edgeGlowStateLabel) {
+        els.edgeGlowStateLabel.textContent = edgeOn ? "ON" : "OFF";
+      }
+      const activeStyle = edge.style || "reactive";
+      els.edgeStyleBtns.forEach((btn) => {
+        const isMatch = btn.dataset.edgeStyle === activeStyle;
         btn.classList.toggle("is-active", isMatch);
         btn.setAttribute("aria-pressed", String(isMatch));
       });
-      if (typeof edge.thickness === "number" && els.edgeThicknessSlider && els.edgeThicknessValue) {
-        els.edgeThicknessSlider.value = String(edge.thickness);
-        els.edgeThicknessValue.textContent = `${edge.thickness}px`;
+      const sizePx = typeof edge.sizePx === "number" ? edge.sizePx : edge.thickness;
+      if (typeof sizePx === "number" && els.edgeThicknessSlider && els.edgeThicknessValue) {
+        els.edgeThicknessSlider.value = String(sizePx);
+        els.edgeThicknessValue.textContent = `${sizePx}px`;
       }
       if (typeof edge.opacity === "number" && els.edgeOpacitySlider && els.edgeOpacityValue) {
-        const pct = Math.round(edge.opacity * 100);
+        const pct = edge.opacity > 1 ? Math.round(edge.opacity) : Math.round(edge.opacity * 100);
         els.edgeOpacitySlider.value = String(pct);
         els.edgeOpacityValue.textContent = `${pct}%`;
       }
@@ -1446,6 +1451,11 @@
     const next = !expanded;
     els.dockToggleBtn.setAttribute("aria-expanded", String(next));
     els.dockBody.hidden = !next;
+    if (next) {
+      requestAnimationFrame(() => {
+        els.dockBody.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
+    }
   });
 
   function handlePowerToggle() {
@@ -1549,10 +1559,10 @@
     });
   }
 
-  els.edgeModeBtns.forEach((btn) => {
+  els.edgeStyleBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
-      const mode = btn.dataset.edgeMode;
-      if (mode) sendEdgeLight({ enabled: true, mode });
+      const style = btn.dataset.edgeStyle;
+      if (style) sendEdgeLight({ enabled: true, style });
     });
   });
 
@@ -1560,7 +1570,7 @@
     els.edgeThicknessSlider.addEventListener("input", (e) => {
       const val = Number(e.target.value);
       if (els.edgeThicknessValue) els.edgeThicknessValue.textContent = `${val}px`;
-      sendEdgeLight({ thickness: val });
+      sendEdgeLight({ sizePx: val });
     });
   }
 
@@ -1568,7 +1578,7 @@
     els.edgeOpacitySlider.addEventListener("input", (e) => {
       const pct = Number(e.target.value);
       if (els.edgeOpacityValue) els.edgeOpacityValue.textContent = `${pct}%`;
-      sendEdgeLight({ opacity: pct / 100 });
+      sendEdgeLight({ opacity: pct });
     });
   }
 

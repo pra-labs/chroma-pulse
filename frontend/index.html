@@ -416,34 +416,40 @@
                 </div>
 
                 <div class="control-group edge-glow-group">
+                  <div class="control-label-row">
+                    <span class="control-label">Ambient Screen Edge Lighting</span>
+                  </div>
                   <label class="toggle-row" for="edge-glow-btn" style="width: 100%; justify-content: space-between;">
-                    <span class="control-label">Screen Edge Glow</span>
-                    <button
-                      id="edge-glow-btn"
-                      type="button"
-                      class="switch-btn"
-                      role="switch"
-                      aria-checked="false"
-                      aria-label="Toggle Screen Edge Glow"
-                    >
-                      <span class="switch-thumb" aria-hidden="true"></span>
-                    </button>
+                    <span class="control-label">Edge Lighting</span>
+                    <span style="display: inline-flex; align-items: center; gap: 8px;">
+                      <span id="edge-glow-state-label" class="control-value mono">OFF</span>
+                      <button
+                        id="edge-glow-btn"
+                        type="button"
+                        class="switch-btn"
+                        role="switch"
+                        aria-checked="false"
+                        aria-label="Toggle Ambient Screen Edge Lighting"
+                      >
+                        <span class="switch-thumb" aria-hidden="true"></span>
+                      </button>
+                    </span>
                   </label>
-                  <div class="pill-group segmented-control" role="group" aria-label="Edge Glow Mode">
-                    <button type="button" class="pill-btn" data-edge-mode="static" aria-pressed="false">Static</button>
-                    <button type="button" class="pill-btn" data-edge-mode="breathing" aria-pressed="false">Breathing</button>
-                    <button type="button" class="pill-btn is-active" data-edge-mode="music-reactive" aria-pressed="true">Reactive</button>
+                  <div class="pill-group segmented-control" role="group" aria-label="Edge Style">
+                    <button type="button" class="pill-btn" data-edge-style="all" aria-pressed="false">All Edges</button>
+                    <button type="button" class="pill-btn" data-edge-style="top" aria-pressed="false">Top Edge</button>
+                    <button type="button" class="pill-btn is-active" data-edge-style="reactive" aria-pressed="true">Breathing / Reactive</button>
                   </div>
                   <div class="control-label-row">
-                    <label class="control-label" for="edge-thickness-slider">Edge Thickness</label>
+                    <label class="control-label" for="edge-thickness-slider">Edge Size / Thickness</label>
                     <span id="edge-thickness-value" class="control-value mono">28px</span>
                   </div>
-                  <input id="edge-thickness-slider" class="range-slider" type="range" min="12" max="48" step="2" value="28" />
+                  <input id="edge-thickness-slider" class="range-slider" type="range" min="8" max="80" step="2" value="28" />
                   <div class="control-label-row">
-                    <label class="control-label" for="edge-opacity-slider">Edge Intensity</label>
+                    <label class="control-label" for="edge-opacity-slider">Edge Opacity</label>
                     <span id="edge-opacity-value" class="control-value mono">65%</span>
                   </div>
-                  <input id="edge-opacity-slider" class="range-slider" type="range" min="0" max="100" step="5" value="65" />
+                  <input id="edge-opacity-slider" class="range-slider" type="range" min="10" max="100" step="1" value="65" />
                 </div>
 
                 <div class="control-group ble-device-group">

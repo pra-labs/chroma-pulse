@@ -80,9 +80,9 @@ function formatStatus(snapshot) {
     minimalMode: Boolean(snapshot.minimal_mode),
     edgeLight: snapshot.edge_light || {
       enabled: false,
-      mode: "off",
-      thickness: 28,
-      opacity: 0.65,
+      style: "reactive",
+      sizePx: 28,
+      opacity: 65,
     },
     lightDevice: {
       name: deviceName,
@@ -208,8 +208,10 @@ async function main() {
       const payload = {};
       const enabledVal = parseBoolFlag(flags.enabled);
       if (enabledVal !== undefined) payload.enabled = enabledVal;
-      if (typeof flags.mode === "string") payload.mode = flags.mode;
-      if (flags.thickness !== undefined) payload.thickness = Number(flags.thickness);
+      if (typeof flags.style === "string") payload.style = flags.style;
+      else if (typeof flags.mode === "string") payload.style = flags.mode;
+      if (flags.size !== undefined) payload.sizePx = Number(flags.size);
+      else if (flags.thickness !== undefined) payload.sizePx = Number(flags.thickness);
       if (flags.opacity !== undefined) payload.opacity = Number(flags.opacity);
       const snap = await apiFetch("/api/edge-light", {
         method: "POST",
@@ -228,7 +230,7 @@ Commands:
   simulate-idle [--json]
   poll-now [--json]
   set-ui [--mode kinetic|codestyle|constellation|messages] [--zen true|false] [--minimal true|false] [--json]
-  set-edge [--enabled true|false] [--mode off|static|breathing|music-reactive] [--thickness <12-48>] [--opacity <0-1>] [--json]
+  set-edge [--enabled true|false] [--size <8-80>] [--opacity <10-100>] [--style all|top|reactive] [--json]
   test-light --hex <color> [--brightness <0-100>] [--json]`);
       break;
     }

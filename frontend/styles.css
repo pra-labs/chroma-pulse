@@ -704,6 +704,29 @@ input:focus-visible,
   flex-direction: column;
   gap: 20px;
   min-width: 0;
+  max-height: calc(100vh - 88px);
+  overflow-y: auto;
+  padding-right: 6px;
+  padding-bottom: 28px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+.left-column::-webkit-scrollbar {
+  width: 5px;
+}
+
+.left-column::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.left-column::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+}
+
+.left-column::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.35);
 }
 
 .track-hero {
