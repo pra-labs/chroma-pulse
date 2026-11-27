@@ -78,6 +78,12 @@ function formatStatus(snapshot) {
     uiMode: snapshot.lyric_style || "kinetic",
     zenMode: Boolean(snapshot.zen_mode),
     minimalMode: Boolean(snapshot.minimal_mode),
+    edgeLight: snapshot.edge_light || {
+      enabled: false,
+      mode: "off",
+      thickness: 28,
+      opacity: 0.65,
+    },
     lightDevice: {
       name: deviceName,
       connected,
@@ -198,6 +204,21 @@ async function main() {
       break;
     }
 
+    case "set-edge": {
+      const payload = {};
+      const enabledVal = parseBoolFlag(flags.enabled);
+      if (enabledVal !== undefined) payload.enabled = enabledVal;
+      if (typeof flags.mode === "string") payload.mode = flags.mode;
+      if (flags.thickness !== undefined) payload.thickness = Number(flags.thickness);
+      if (flags.opacity !== undefined) payload.opacity = Number(flags.opacity);
+      const snap = await apiFetch("/api/edge-light", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      printOutput(formatStatus(snap), asJson);
+      break;
+    }
+
     default: {
       console.log(`Usage: npm run cli -- <command> [options] [--json]
 
@@ -207,6 +228,7 @@ Commands:
   simulate-idle [--json]
   poll-now [--json]
   set-ui [--mode kinetic|codestyle|constellation|messages] [--zen true|false] [--minimal true|false] [--json]
+  set-edge [--enabled true|false] [--mode off|static|breathing|music-reactive] [--thickness <12-48>] [--opacity <0-1>] [--json]
   test-light --hex <color> [--brightness <0-100>] [--json]`);
       break;
     }

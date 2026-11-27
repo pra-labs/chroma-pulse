@@ -37,6 +37,7 @@ DRIFT_SPEED_MAX_MS = 12000
 MOTION_INTERVAL_SEC = 0.06  # ~16.7Hz (strictly <= 20Hz so FFF3 never saturates)
 VALID_LYRIC_STYLES = {"kinetic", "codestyle", "constellation", "messages"}
 VALID_LIGHT_MOTIONS = {"static", "gradient_drift", "beat_sync"}
+VALID_EDGE_MODES = {"off", "static", "breathing", "music-reactive"}
 LOOPBACK_DEVICE_KEYWORDS = ("blackhole", "loopback", "soundflower")
 
 
@@ -98,6 +99,15 @@ class UiStatePayload(BaseModel):
     mode: Optional[str] = None
     zen: Optional[bool] = None
     minimal: Optional[bool] = None
+
+
+class EdgeLightPayload(BaseModel):
+    """JSON payload accepted by POST /api/edge-light."""
+
+    enabled: Optional[bool] = None
+    mode: Optional[str] = None
+    thickness: Optional[int] = Field(default=None, ge=12, le=48)
+    opacity: Optional[float] = Field(default=None, ge=0.0, le=1.0)
 
 
 def _parse_color(color: Union[str, list[int]]) -> tuple[int, int, int]:
@@ -164,6 +174,10 @@ class AppState:
         self.lyric_style: str = "kinetic"
         self.zen_mode: bool = False
         self.minimal_mode: bool = False
+        self.edge_enabled: bool = False
+        self.edge_mode: str = "music-reactive"
+        self.edge_thickness: int = 28
+        self.edge_opacity: float = 0.65
         self._simulated: bool = False
         self.selected_swatch_index: Optional[int] = 0
         self.secondary_swatch_index: Optional[int] = 1
@@ -208,6 +222,12 @@ class AppState:
             "lyric_style": self.lyric_style,
             "zen_mode": self.zen_mode,
             "minimal_mode": self.minimal_mode,
+            "edge_light": {
+                "enabled": self.edge_enabled,
+                "mode": self.edge_mode if self.edge_enabled else "off",
+                "thickness": self.edge_thickness,
+                "opacity": self.edge_opacity,
+            },
             "simulated": self._simulated,
             "selected_swatch_index": self.selected_swatch_index,
             "secondary_swatch_index": self.secondary_swatch_index,
@@ -842,6 +862,38 @@ async def post_ui_state(payload: UiStatePayload) -> dict[str, Any]:
             state.minimal_mode = bool(payload.minimal)
             if state.minimal_mode:
                 state.zen_mode = False
+        state.broadcast()
+        return state.snapshot()
+
+
+@app.post("/api/edge-light")
+async def post_edge_light(payload: EdgeLightPayload) -> dict[str, Any]:
+    """Configure system-wide multi-monitor Ambient Screen Edge Lighting."""
+    async with state._lock:
+        if payload.mode is not None:
+            if payload.mode not in VALID_EDGE_MODES:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Invalid edge mode: {payload.mode}. Must be one of {sorted(VALID_EDGE_MODES)}",
+                )
+            if payload.mode == "off":
+                state.edge_enabled = False
+            else:
+                state.edge_mode = payload.mode
+                if payload.enabled is None:
+                    state.edge_enabled = True
+
+        if payload.enabled is not None:
+            state.edge_enabled = bool(payload.enabled)
+            if state.edge_enabled and state.edge_mode == "off":
+                state.edge_mode = "music-reactive"
+
+        if payload.thickness is not None:
+            state.edge_thickness = max(12, min(48, int(payload.thickness)))
+
+        if payload.opacity is not None:
+            state.edge_opacity = round(max(0.0, min(1.0, float(payload.opacity))), 3)
+
         state.broadcast()
         return state.snapshot()
 

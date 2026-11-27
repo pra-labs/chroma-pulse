@@ -5,6 +5,7 @@ const {
   Menu,
   globalShortcut,
   nativeImage,
+  screen,
 } = require("electron");
 const { spawn, spawnSync } = require("child_process");
 const fs = require("fs");
@@ -21,6 +22,7 @@ let tray = null;
 let backendProcess = null;
 let isQuitting = false;
 let boundsSaveTimer = null;
+const overlayWindows = new Map();
 
 const DEFAULT_BOUNDS = { width: 1360, height: 840 };
 
@@ -269,6 +271,81 @@ function createWindow() {
   });
 }
 
+function createOverlayWindowForDisplay(display) {
+  const { x, y, width, height } = display.bounds;
+  const win = new BrowserWindow({
+    x,
+    y,
+    width,
+    height,
+    transparent: true,
+    frame: false,
+    hasShadow: false,
+    focusable: false,
+    skipTaskbar: true,
+    resizable: false,
+    movable: false,
+    show: false,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  win.setIgnoreMouseEvents(true, { forward: true });
+  win.setAlwaysOnTop(true, "screen-saver");
+  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  win.loadURL(`${API_BASE}/edge-overlay.html`);
+
+  win.once("ready-to-show", () => {
+    if (!win.isDestroyed()) {
+      win.showInactive();
+    }
+  });
+
+  win.on("closed", () => {
+    overlayWindows.delete(display.id);
+  });
+
+  return win;
+}
+
+function syncOverlayWindows() {
+  if (isQuitting) return;
+  const displays = screen.getAllDisplays();
+  const activeIds = new Set(displays.map((d) => d.id));
+
+  for (const [id, win] of overlayWindows.entries()) {
+    if (!activeIds.has(id)) {
+      if (win && !win.isDestroyed()) {
+        win.destroy();
+      }
+      overlayWindows.delete(id);
+    }
+  }
+
+  for (const display of displays) {
+    const existing = overlayWindows.get(display.id);
+    if (existing && !existing.isDestroyed()) {
+      existing.setBounds(display.bounds);
+      existing.setIgnoreMouseEvents(true, { forward: true });
+      existing.setAlwaysOnTop(true, "screen-saver");
+      existing.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    } else {
+      overlayWindows.set(display.id, createOverlayWindowForDisplay(display));
+    }
+  }
+}
+
+function destroyOverlayWindows() {
+  for (const [, win] of overlayWindows.entries()) {
+    if (win && !win.isDestroyed()) {
+      win.destroy();
+    }
+  }
+  overlayWindows.clear();
+}
+
 function toggleWindowVisibility() {
   if (!mainWindow) {
     createWindow();
@@ -408,6 +485,11 @@ if (!gotSingleInstanceLock) {
     await ensureBackendRunning();
     createWindow();
     createTray();
+    syncOverlayWindows();
+
+    screen.on("display-added", syncOverlayWindows);
+    screen.on("display-removed", syncOverlayWindows);
+    screen.on("display-metrics-changed", syncOverlayWindows);
 
     globalShortcut.register("CommandOrControl+Shift+L", () => {
       toggleWindowVisibility();
@@ -439,6 +521,7 @@ app.on("before-quit", async (event) => {
     }
 
     await new Promise((r) => setTimeout(r, 200));
+    destroyOverlayWindows();
     await stopBackend();
     cleanupStaleProcesses();
     globalShortcut.unregisterAll();

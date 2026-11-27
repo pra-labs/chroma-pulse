@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ChromaPulse Edge Overlay</title>
+    <style>
+      :root {
+        --edge-c1: 255, 64, 129;
+        --edge-c2: 64, 196, 255;
+        --edge-thickness: 28px;
+        --edge-spread: 64px;
+        --edge-opacity: 0;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100vw;
+        height: 100vh;
+        overflow: hidden;
+        background: transparent !important;
+        pointer-events: none;
+        user-select: none;
+      }
+
+      .edge-layer {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        opacity: var(--edge-opacity);
+        transition: opacity 420ms ease;
+      }
+
+      .edge-primary {
+        box-shadow:
+          inset 0 0 var(--edge-spread) var(--edge-thickness) rgba(var(--edge-c1), 0.72),
+          inset 0 0 calc(var(--edge-spread) * 1.65) calc(var(--edge-thickness) * 0.45) rgba(var(--edge-c1), 0.35);
+        transition:
+          box-shadow 260ms ease,
+          opacity 420ms ease;
+      }
+
+      .edge-secondary {
+        box-shadow:
+          inset calc(var(--edge-thickness) * -0.5) calc(var(--edge-thickness) * -0.5) calc(var(--edge-spread) * 1.2) calc(var(--edge-thickness) * 0.55) rgba(var(--edge-c2), 0.52);
+        transition:
+          box-shadow 260ms ease,
+          opacity 420ms ease;
+      }
+
+      .edge-layer.is-breathing {
+        animation: edge-breathe 4.2s ease-in-out infinite;
+      }
+
+      @keyframes edge-breathe {
+        0%,
+        100% {
+          filter: brightness(0.72);
+        }
+        50% {
+          filter: brightness(1.15);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="edge-primary" class="edge-layer edge-primary" aria-hidden="true"></div>
+    <div id="edge-secondary" class="edge-layer edge-secondary" aria-hidden="true"></div>
+
+    <script>
+      (() => {
+        const root = document.documentElement;
+        const primaryEl = document.getElementById("edge-primary");
+        const secondaryEl = document.getElementById("edge-secondary");
+
+        function rgbToTriplet(rgb, fallback) {
+          if (!Array.isArray(rgb) || rgb.length !== 3) return fallback;
+          const r = Math.max(0, Math.min(255, Math.round(Number(rgb[0]) || 0)));
+          const g = Math.max(0, Math.min(255, Math.round(Number(rgb[1]) || 0)));
+          const b = Math.max(0, Math.min(255, Math.round(Number(rgb[2]) || 0)));
+          return `${r}, ${g}, ${b}`;
+        }
+
+        function applyState(state) {
+          if (!state) return;
+          const edge = state.edge_light || {};
+          const enabled = Boolean(edge.enabled);
+          const mode = edge.mode || "off";
+          const thickness = typeof edge.thickness === "number" ? Math.max(12, Math.min(48, edge.thickness)) : 28;
+          const baseOpacity = typeof edge.opacity === "number" ? Math.max(0, Math.min(1, edge.opacity)) : 0.65;
+          const playerState = state.track && state.track.player_state ? state.track.player_state : "stopped";
+          const isIdle = playerState === "stopped" || !(state.track && state.track.name);
+
+          const c1 = mode === "music-reactive"
+            ? rgbToTriplet(state.active_rgb || state.primary_rgb, "255, 64, 129")
+            : rgbToTriplet(state.primary_rgb, "255, 64, 129");
+          const c2 = rgbToTriplet(state.secondary_rgb, "64, 196, 255");
+
+          root.style.setProperty("--edge-c1", c1);
+          root.style.setProperty("--edge-c2", c2);
+          root.style.setProperty("--edge-thickness", `${thickness}px`);
+          root.style.setProperty("--edge-spread", `${Math.round(thickness * 2.3)}px`);
+
+          let targetOpacity = 0;
+          if (enabled && mode !== "off") {
+            if (mode === "static") {
+              targetOpacity = baseOpacity;
+            } else {
+              targetOpacity = isIdle ? 0 : baseOpacity;
+            }
+          }
+          root.style.setProperty("--edge-opacity", String(targetOpacity));
+
+          const breathing = enabled && mode === "breathing" && targetOpacity > 0;
+          primaryEl.classList.toggle("is-breathing", breathing);
+          secondaryEl.classList.toggle("is-breathing", breathing);
+        }
+
+        fetch("/api/status")
+          .then((r) => (r.ok ? r.json() : null))
+          .then((s) => applyState(s))
+          .catch(() => {});
+
+        function connectSSE() {
+          const es = new EventSource("/api/stream");
+          es.onmessage = (ev) => {
+            try {
+              applyState(JSON.parse(ev.data));
+            } catch {
+              // Ignore malformed SSE payload
+            }
+          };
+          es.onerror = () => {
+            es.close();
+            setTimeout(connectSSE, 1500);
+          };
+        }
+
+        connectSSE();
+      })();
+    </script>
+  </body>
+</html>

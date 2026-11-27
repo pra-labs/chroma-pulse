@@ -46,6 +46,12 @@
     wledHostInput: document.getElementById("wled-host-input"),
     wledConnectBtn: document.getElementById("wled-connect-btn"),
     wledStatusBadge: document.getElementById("wled-status-badge"),
+    edgeGlowBtn: document.getElementById("edge-glow-btn"),
+    edgeModeBtns: Array.from(document.querySelectorAll("[data-edge-mode]")),
+    edgeThicknessSlider: document.getElementById("edge-thickness-slider"),
+    edgeThicknessValue: document.getElementById("edge-thickness-value"),
+    edgeOpacitySlider: document.getElementById("edge-opacity-slider"),
+    edgeOpacityValue: document.getElementById("edge-opacity-value"),
     reconnectBtn: document.getElementById("reconnect-btn"),
     autoSyncBtn: document.getElementById("auto-sync-btn"),
     brightnessSlider: document.getElementById("brightness-slider"),
@@ -925,6 +931,28 @@
         applyMinimalMode(state.minimal_mode);
       }
     }
+    if (state.edge_light && typeof state.edge_light === "object") {
+      const edge = state.edge_light;
+      const edgeOn = Boolean(edge.enabled);
+      if (els.edgeGlowBtn) {
+        els.edgeGlowBtn.setAttribute("aria-checked", String(edgeOn));
+      }
+      const activeMode = edge.mode || "music-reactive";
+      els.edgeModeBtns.forEach((btn) => {
+        const isMatch = btn.dataset.edgeMode === activeMode;
+        btn.classList.toggle("is-active", isMatch);
+        btn.setAttribute("aria-pressed", String(isMatch));
+      });
+      if (typeof edge.thickness === "number" && els.edgeThicknessSlider && els.edgeThicknessValue) {
+        els.edgeThicknessSlider.value = String(edge.thickness);
+        els.edgeThicknessValue.textContent = `${edge.thickness}px`;
+      }
+      if (typeof edge.opacity === "number" && els.edgeOpacitySlider && els.edgeOpacityValue) {
+        const pct = Math.round(edge.opacity * 100);
+        els.edgeOpacitySlider.value = String(pct);
+        els.edgeOpacityValue.textContent = `${pct}%`;
+      }
+    }
 
     renderBleStatus(state.ble_status, state.ble_detail, state.ble_enabled, state.selected_device, {
       enabled: state.wled_enabled,
@@ -1489,6 +1517,52 @@
       } catch (err) {
         showError(err.message || "Failed to update BLE light device.");
       }
+    });
+  }
+
+  async function sendEdgeLight(payload) {
+    try {
+      const res = await fetch("/api/edge-light", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error(`Edge light update failed (${res.status})`);
+      const data = await res.json();
+      showError("");
+      renderState(data && data.state ? data.state : data);
+    } catch (err) {
+      showError(err.message || "Failed to update Screen Edge Glow.");
+    }
+  }
+
+  if (els.edgeGlowBtn) {
+    els.edgeGlowBtn.addEventListener("click", () => {
+      const currentlyOn = Boolean(currentState && currentState.edge_light && currentState.edge_light.enabled);
+      sendEdgeLight({ enabled: !currentlyOn });
+    });
+  }
+
+  els.edgeModeBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = btn.dataset.edgeMode;
+      if (mode) sendEdgeLight({ enabled: true, mode });
+    });
+  });
+
+  if (els.edgeThicknessSlider) {
+    els.edgeThicknessSlider.addEventListener("input", (e) => {
+      const val = Number(e.target.value);
+      if (els.edgeThicknessValue) els.edgeThicknessValue.textContent = `${val}px`;
+      sendEdgeLight({ thickness: val });
+    });
+  }
+
+  if (els.edgeOpacitySlider) {
+    els.edgeOpacitySlider.addEventListener("input", (e) => {
+      const pct = Number(e.target.value);
+      if (els.edgeOpacityValue) els.edgeOpacityValue.textContent = `${pct}%`;
+      sendEdgeLight({ opacity: pct / 100 });
     });
   }
 
