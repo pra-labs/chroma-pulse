@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from backend.ble_manager import BLEManager, BleStatus, load_ble_config, save_ble_config
 from backend.color_engine import ColorEngine, DEFAULT_PALETTE, format_swatch, rgb_to_hex
 from backend.lyrics_engine import LyricsEngine
-from backend.media_watcher import MediaWatcher, TrackInfo, control_media, poll_media
+from backend.media_watcher import MediaWatcher, TrackInfo, control_media, make_track_hash, poll_media
 from backend.wled_manager import WLEDManager, WledStatus, load_wled_config, save_wled_config
 
 logging.basicConfig(
@@ -78,6 +78,26 @@ class WledConfigPayload(BaseModel):
 
     enabled: bool = False
     host: Optional[str] = None
+
+
+class SimulateTrackPayload(BaseModel):
+    """JSON payload accepted by POST /api/debug/simulate-track."""
+
+    title: str
+    artist: Optional[str] = None
+    album: Optional[str] = None
+    source: Literal["chrome", "spotify", "apple-music"] = "chrome"
+    artwork: Optional[str] = None
+    duration: int = Field(default=180, ge=0)
+    player_state: Literal["playing", "paused"] = "playing"
+
+
+class UiStatePayload(BaseModel):
+    """JSON payload accepted by POST /api/ui."""
+
+    mode: Optional[str] = None
+    zen: Optional[bool] = None
+    minimal: Optional[bool] = None
 
 
 def _parse_color(color: Union[str, list[int]]) -> tuple[int, int, int]:
@@ -142,6 +162,9 @@ class AppState:
         self.lyrics: dict[str, Any] = _empty_lyrics()
         self.lyric_offset_ms: int = 0
         self.lyric_style: str = "kinetic"
+        self.zen_mode: bool = False
+        self.minimal_mode: bool = False
+        self._simulated: bool = False
         self.selected_swatch_index: Optional[int] = 0
         self.secondary_swatch_index: Optional[int] = 1
         self.light_motion: str = "static"
@@ -183,6 +206,9 @@ class AppState:
             },
             "lyric_offset_ms": self.lyric_offset_ms,
             "lyric_style": self.lyric_style,
+            "zen_mode": self.zen_mode,
+            "minimal_mode": self.minimal_mode,
+            "simulated": self._simulated,
             "selected_swatch_index": self.selected_swatch_index,
             "secondary_swatch_index": self.secondary_swatch_index,
             "light_motion": self.light_motion,
@@ -311,8 +337,10 @@ async def _on_ble_status(status: BleStatus, detail: str) -> None:
         await ble_manager.set_rgb(rgb[0], rgb[1], rgb[2])
 
 
-async def _on_track_change(info: TrackInfo) -> None:
+async def _on_track_change(info: TrackInfo, force_simulated: bool = False) -> None:
     async with state._lock:
+        if state._simulated and not force_simulated:
+            return
         prev_track = state.track
         prev_id = prev_track.get("id")
         prev_name = prev_track.get("name")
@@ -705,6 +733,7 @@ async def post_wled_config(payload: WledConfigPayload) -> dict[str, Any]:
 @app.post("/api/spotify/playback")
 async def post_media_playback(payload: PlaybackPayload) -> dict[str, Any]:
     """Control system media playback and immediately refresh track state."""
+    state._simulated = False
     pos_sec = payload.position_sec
     if pos_sec is None and payload.position_ms is not None:
         pos_sec = payload.position_ms / 1000.0
@@ -714,6 +743,107 @@ async def post_media_playback(payload: PlaybackPayload) -> dict[str, Any]:
     if info is not None:
         await _on_track_change(info)
     return state.snapshot()
+
+
+_SOURCE_APP_MAP = {
+    "chrome": "Google Chrome",
+    "spotify": "Spotify",
+    "apple-music": "Music",
+}
+
+
+@app.post("/api/debug/simulate-track")
+async def post_simulate_track(payload: SimulateTrackPayload) -> dict[str, Any]:
+    """Inject a mock track into live app state for automated UI, palette, and lyrics testing."""
+    app_name = _SOURCE_APP_MAP.get(payload.source, "Google Chrome")
+    art_url = None if (not payload.artwork or payload.artwork.lower() == "none") else payload.artwork.strip()
+    album = payload.album or ("YouTube" if payload.source == "chrome" else None)
+    now_ms = int(time.time() * 1000)
+    track_id = make_track_hash(payload.title, payload.artist, album)
+    info = TrackInfo(
+        id=track_id,
+        app_name=app_name,
+        name=payload.title,
+        artist=payload.artist,
+        album=album,
+        artwork_url=art_url,
+        player_state=payload.player_state,
+        duration_ms=int(payload.duration) * 1000,
+        position_ms=0,
+        updated_at=now_ms,
+    )
+    state._simulated = True
+    await _on_track_change(info, force_simulated=True)
+    return state.snapshot()
+
+
+@app.post("/api/debug/simulate-idle")
+async def post_simulate_idle() -> dict[str, Any]:
+    """Transition the app cleanly into Media Idle state for automated testing."""
+    state._simulated = True
+    info = TrackInfo(player_state="stopped", updated_at=int(time.time() * 1000))
+    await _on_track_change(info, force_simulated=True)
+    return state.snapshot()
+
+
+@app.get("/api/debug/poll-now")
+async def get_debug_poll_now() -> dict[str, Any]:
+    """Run one immediate cycle of macOS media detection with Automation diagnostics."""
+    state._simulated = False
+    info = await poll_media()
+    if info is not None:
+        await _on_track_change(info)
+
+    diagnostics: dict[str, str] = {}
+    for app_name, probe in (
+        ("Google Chrome", 'tell application "System Events" to (name of processes) contains "Google Chrome"'),
+        ("Spotify", 'tell application "System Events" to (name of processes) contains "Spotify"'),
+        ("Music", 'tell application "System Events" to (name of processes) contains "Music"'),
+    ):
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "osascript",
+                "-e",
+                probe,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=2.0)
+            if proc.returncode != 0:
+                diagnostics[app_name] = stderr.decode("utf-8", errors="replace").strip() or f"exit {proc.returncode}"
+            else:
+                running = stdout.decode("utf-8", errors="replace").strip()
+                diagnostics[app_name] = "running" if running == "true" else "not_running"
+        except Exception as exc:
+            diagnostics[app_name] = str(exc)
+
+    return {
+        "detected": info.to_dict() if info is not None else None,
+        "diagnostics": diagnostics,
+    }
+
+
+@app.post("/api/ui")
+async def post_ui_state(payload: UiStatePayload) -> dict[str, Any]:
+    """Update UI visual mode, Zen mode, and Minimalist mode and broadcast over SSE."""
+    async with state._lock:
+        if payload.mode is not None:
+            if payload.mode not in VALID_LYRIC_STYLES:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Invalid mode: {payload.mode}. Must be one of {sorted(VALID_LYRIC_STYLES)}",
+                )
+            state.lyric_style = payload.mode
+        if payload.zen is not None:
+            state.zen_mode = bool(payload.zen)
+            if state.zen_mode:
+                state.minimal_mode = False
+        if payload.minimal is not None:
+            state.minimal_mode = bool(payload.minimal)
+            if state.minimal_mode:
+                state.zen_mode = False
+        state.broadcast()
+        return state.snapshot()
 
 
 @app.get("/api/stream")

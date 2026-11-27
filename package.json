@@ -1,0 +1,8 @@
+{
+  "name": "chroma-pulse-workspace",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "cli": "node scripts/cli.mjs"
+  }
+}

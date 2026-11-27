@@ -733,7 +733,7 @@
     if (!hasTrack) {
       els.lyricsContainer.innerHTML = `
         <div class="lyrics-empty-state">
-          <p class="lyrics-empty-title">Waiting for Spotify playback</p>
+          <p class="lyrics-empty-title">Waiting for media playback</p>
           <p class="lyrics-empty-sub">Play any track to illuminate the room and stream synced lyrics.</p>
         </div>
       `;
@@ -912,6 +912,18 @@
     }
     if (typeof state.lyric_offset_ms === "number") {
       applyOffsetReadout(state.lyric_offset_ms);
+    }
+    if (typeof state.zen_mode === "boolean") {
+      const currentlyZen = els.appShell.dataset.zen === "true";
+      if (state.zen_mode !== currentlyZen && typeof toggleZenMode === "function") {
+        toggleZenMode(state.zen_mode);
+      }
+    }
+    if (typeof state.minimal_mode === "boolean") {
+      const currentlyMinimal = els.appShell.classList.contains("is-minimal");
+      if (state.minimal_mode !== currentlyMinimal) {
+        applyMinimalMode(state.minimal_mode);
+      }
     }
 
     renderBleStatus(state.ble_status, state.ble_detail, state.ble_enabled, state.selected_device, {
