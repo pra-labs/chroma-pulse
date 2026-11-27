@@ -17,6 +17,7 @@
     minimalExitPill: document.getElementById("minimal-exit-pill"),
     playerBadge: document.getElementById("player-badge"),
     playerBadgeText: document.getElementById("player-badge-text"),
+    artworkFrame: document.getElementById("artwork-frame"),
     artworkImg: document.getElementById("artwork-img"),
     artworkPlaceholder: document.getElementById("artwork-placeholder"),
     trackTitle: document.getElementById("track-title"),
@@ -470,6 +471,10 @@
       ? t.artist || "Unknown Artist"
       : "Play music in Spotify, Apple Music, or browser to sync";
     els.trackAlbum.textContent = hasTrack ? t.album || "" : "";
+
+    if (els.artworkFrame) {
+      els.artworkFrame.hidden = !hasTrack;
+    }
 
     if (hasTrack && t.artwork_url) {
       if (els.artworkImg.getAttribute("src") !== t.artwork_url) {

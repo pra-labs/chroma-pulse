@@ -632,7 +632,11 @@ input:focus-visible,
     gap: 16px;
   }
 
-  .artwork-frame {
+  .artwork-frame[hidden] {
+  display: none;
+}
+
+.artwork-frame {
     width: clamp(112px, 20vw, 160px);
     max-width: 160px;
     flex-shrink: 0;
@@ -706,6 +710,10 @@ input:focus-visible,
   display: flex;
   flex-direction: column;
   gap: 18px;
+}
+
+.artwork-frame[hidden] {
+  display: none;
 }
 
 .artwork-frame {

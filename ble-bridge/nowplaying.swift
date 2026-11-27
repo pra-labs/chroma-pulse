@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 
 // MARK: - Data Model
 
@@ -283,6 +284,164 @@ func queryMusicAppleScript() -> NowPlayingOutput? {
     )
 }
 
+func extractYouTubeVideoID(from urlString: String) -> String? {
+    guard let url = URL(string: urlString), let host = url.host?.lowercased() else { return nil }
+    if host.contains("youtube.com"),
+       let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+       let v = comps.queryItems?.first(where: { $0.name == "v" })?.value,
+       !v.isEmpty {
+        return v
+    }
+    if host == "youtu.be" {
+        let id = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return id.isEmpty ? nil : id
+    }
+    return nil
+}
+
+func parseBrowserMediaTitle(_ rawTitle: String) -> (title: String, artist: String?) {
+    var s = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let range = s.range(of: #"^\(\d+\)\s*"#, options: .regularExpression) {
+        s.removeSubrange(range)
+    }
+    for suffix in [" - YouTube Music", " - YouTube", " | SoundCloud", " - SoundCloud", " • Spotify"] {
+        if s.hasSuffix(suffix) {
+            s = String(s.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            break
+        }
+    }
+    if let dashRange = s.range(of: " - ") {
+        let left = String(s[..<dashRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let right = String(s[dashRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !left.isEmpty && !right.isEmpty {
+            return (right, left)
+        }
+    }
+    if let pipeRange = s.range(of: " | ") {
+        let left = String(s[..<pipeRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let rest = String(s[pipeRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let artistPart = rest.components(separatedBy: " | ").first?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !left.isEmpty {
+            return (left, artistPart?.isEmpty == true ? nil : artistPart)
+        }
+    }
+    return (s, nil)
+}
+
+func isMediaURL(_ url: String) -> Bool {
+    let lower = url.lowercased()
+    return lower.contains("youtube.com/watch")
+        || lower.contains("music.youtube.com")
+        || lower.contains("youtu.be/")
+        || lower.contains("open.spotify.com/")
+        || lower.contains("soundcloud.com/")
+        || lower.contains("music.apple.com/")
+}
+
+func queryBrowserAppleScript() -> NowPlayingOutput? {
+    let runningBundleIDs = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleIdentifier })
+    let browsers: [(bundleID: String, appName: String, isSafari: Bool)] = [
+        ("com.google.Chrome", "Google Chrome", false),
+        ("company.thebrowser.Browser", "Arc", false),
+        ("com.brave.Browser", "Brave Browser", false),
+        ("com.microsoft.edgemac", "Microsoft Edge", false),
+        ("com.apple.Safari", "Safari", true),
+    ]
+
+    for browser in browsers where runningBundleIDs.contains(browser.bundleID) {
+        let activeSource: String
+        if browser.isSafari {
+            activeSource = """
+            tell application "\(browser.appName)"
+                if (count of windows) = 0 then return ""
+                set t to current tab of front window
+                return (name of t as string) & "\(fieldSep)" & (URL of t as string)
+            end tell
+            """
+        } else {
+            activeSource = """
+            tell application "\(browser.appName)"
+                if (count of windows) = 0 then return ""
+                set t to active tab of front window
+                return (title of t as string) & "\(fieldSep)" & (URL of t as string)
+            end tell
+            """
+        }
+
+        var candidateTitle: String? = nil
+        var candidateURL: String? = nil
+
+        if let raw = runAppleScript(activeSource), !raw.isEmpty {
+            let parts = raw.components(separatedBy: fieldSep)
+            if parts.count >= 2, isMediaURL(parts[1]) {
+                candidateTitle = parts[0]
+                candidateURL = parts[1]
+            }
+        }
+
+        if candidateURL == nil {
+            let allTabsSource: String
+            if browser.isSafari {
+                allTabsSource = """
+                tell application "\(browser.appName)"
+                    repeat with w in windows
+                        repeat with t in tabs of w
+                            set u to (URL of t as string)
+                            if u contains "youtube.com/watch" or u contains "music.youtube.com" or u contains "open.spotify.com" or u contains "soundcloud.com" or u contains "music.apple.com" then
+                                return (name of t as string) & "\(fieldSep)" & u
+                            end if
+                        end repeat
+                    end repeat
+                    return ""
+                end tell
+                """
+            } else {
+                allTabsSource = """
+                tell application "\(browser.appName)"
+                    repeat with w in windows
+                        repeat with t in tabs of w
+                            set u to (URL of t as string)
+                            if u contains "youtube.com/watch" or u contains "music.youtube.com" or u contains "open.spotify.com" or u contains "soundcloud.com" or u contains "music.apple.com" then
+                                return (title of t as string) & "\(fieldSep)" & u
+                            end if
+                        end repeat
+                    end repeat
+                    return ""
+                end tell
+                """
+            }
+            if let raw = runAppleScript(allTabsSource), !raw.isEmpty {
+                let parts = raw.components(separatedBy: fieldSep)
+                if parts.count >= 2 {
+                    candidateTitle = parts[0]
+                    candidateURL = parts[1]
+                }
+            }
+        }
+
+        if let rawTitle = candidateTitle, let urlStr = candidateURL, !rawTitle.isEmpty {
+            let parsed = parseBrowserMediaTitle(rawTitle)
+            guard !parsed.title.isEmpty else { continue }
+            let ytID = extractYouTubeVideoID(from: urlStr)
+            let artURL = ytID.map { "https://i.ytimg.com/vi/\($0)/hqdefault.jpg" }
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1000.0)
+            return NowPlayingOutput(
+                app_name: browser.appName,
+                player_state: "playing",
+                title: parsed.title,
+                artist: parsed.artist,
+                album: ytID != nil ? "YouTube" : nil,
+                duration_ms: 0,
+                position_ms: 0,
+                updated_at: nowMs,
+                artwork_data: nil,
+                artwork_url: artURL
+            )
+        }
+    }
+    return nil
+}
+
 func fetchWithAppleScriptFallback() -> NowPlayingOutput {
     let spotify = querySpotifyAppleScript()
     if let s = spotify, s.player_state == "playing" {
@@ -291,6 +450,9 @@ func fetchWithAppleScriptFallback() -> NowPlayingOutput {
     let music = queryMusicAppleScript()
     if let m = music, m.player_state == "playing" {
         return m
+    }
+    if let browser = queryBrowserAppleScript() {
+        return browser
     }
     if let s = spotify { return s }
     if let m = music { return m }
