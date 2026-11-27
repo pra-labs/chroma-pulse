@@ -152,6 +152,9 @@ async function ensureBackendRunning() {
     MELK_BIN_PATH: app.isPackaged
       ? path.join(process.resourcesPath, "melk")
       : path.join(os.homedir(), ".local", "bin", "melk"),
+    NOWPLAYING_BIN_PATH: app.isPackaged
+      ? path.join(process.resourcesPath, "nowplaying")
+      : path.join(os.homedir(), ".local", "bin", "nowplaying"),
   };
   if (app.isPackaged) {
     env.CHROMA_CACHE_DIR = path.join(app.getPath("userData"), "chroma-cache");

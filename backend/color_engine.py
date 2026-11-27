@@ -186,7 +186,19 @@ class ColorEngine:
         return safe
 
     def _disk_path(self, track_id: str) -> Path:
-        return self._cache_dir / f"{self._cache_key(track_id)}.img"
+        return self._cache_dir / f"{self._cache_key(track_id)}.jpg"
+
+    def get_cached_artwork_path(self, track_id: str) -> Optional[Path]:
+        """Return the cached artwork file path for a track_id if it exists on disk."""
+        if not track_id:
+            return None
+        jpg_path = self._disk_path(track_id)
+        if jpg_path.exists():
+            return jpg_path
+        legacy_path = self._cache_dir / f"{self._cache_key(track_id)}.img"
+        if legacy_path.exists():
+            return legacy_path
+        return None
 
     def _download_sync(self, url: str) -> bytes:
         req = urllib.request.Request(
@@ -196,38 +208,59 @@ class ColorEngine:
         with urllib.request.urlopen(req, timeout=8.0) as resp:
             return resp.read()
 
-    async def _get_image_bytes(self, track_id: str, artwork_url: str) -> bytes:
+    async def _save_image_bytes(self, track_id: str, data: bytes) -> None:
+        self._image_bytes_cache[track_id] = data
+        self._cache_dir.mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread(self._disk_path(track_id).write_bytes, data)
+
+    async def _get_image_bytes(self, track_id: str, artwork_url: Optional[str]) -> Optional[bytes]:
         if track_id in self._image_bytes_cache:
             return self._image_bytes_cache[track_id]
 
-        disk_path = self._disk_path(track_id)
-        if disk_path.exists():
-            data = await asyncio.to_thread(disk_path.read_bytes)
+        existing = self.get_cached_artwork_path(track_id)
+        if existing is not None:
+            data = await asyncio.to_thread(existing.read_bytes)
             self._image_bytes_cache[track_id] = data
             return data
 
+        if not artwork_url:
+            return None
+
         data = await asyncio.to_thread(self._download_sync, artwork_url)
-        self._image_bytes_cache[track_id] = data
-        self._cache_dir.mkdir(parents=True, exist_ok=True)
-        await asyncio.to_thread(disk_path.write_bytes, data)
+        await self._save_image_bytes(track_id, data)
         return data
 
     async def get_palette(
         self,
         track_id: Optional[str],
-        artwork_url: Optional[str],
+        artwork_url: Optional[str] = None,
         min_saturation: float = 0.85,
+        artwork_data: Optional[bytes] = None,
     ) -> list[dict]:
         """Return 4 boosted {hex, rgb} swatches for the given track."""
-        if not track_id or not artwork_url:
+        if not track_id:
             raw_swatches = list(DEFAULT_PALETTE)
+        elif artwork_data:
+            try:
+                await self._save_image_bytes(track_id, artwork_data)
+                if track_id in self._raw_palette_cache:
+                    raw_swatches = self._raw_palette_cache[track_id]
+                else:
+                    raw_swatches = await asyncio.to_thread(_extract_raw_swatches, artwork_data)
+                    self._raw_palette_cache[track_id] = raw_swatches
+            except Exception as exc:
+                logger.warning("Failed to extract palette from artwork_data for %s: %s", track_id, exc)
+                raw_swatches = list(DEFAULT_PALETTE)
         elif track_id in self._raw_palette_cache:
             raw_swatches = self._raw_palette_cache[track_id]
         else:
             try:
                 image_bytes = await self._get_image_bytes(track_id, artwork_url)
-                raw_swatches = await asyncio.to_thread(_extract_raw_swatches, image_bytes)
-                self._raw_palette_cache[track_id] = raw_swatches
+                if image_bytes:
+                    raw_swatches = await asyncio.to_thread(_extract_raw_swatches, image_bytes)
+                    self._raw_palette_cache[track_id] = raw_swatches
+                else:
+                    raw_swatches = list(DEFAULT_PALETTE)
             except Exception as exc:
                 logger.warning("Failed to extract palette for %s: %s", track_id, exc)
                 raw_swatches = list(DEFAULT_PALETTE)

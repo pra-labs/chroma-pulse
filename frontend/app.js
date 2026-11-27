@@ -40,6 +40,8 @@
     outputRgb: document.getElementById("output-rgb"),
     powerBtn: document.getElementById("power-btn"),
     powerLabel: document.getElementById("power-label"),
+    scanBleBtn: document.getElementById("scan-ble-btn"),
+    bleDeviceSelect: document.getElementById("ble-device-select"),
     reconnectBtn: document.getElementById("reconnect-btn"),
     autoSyncBtn: document.getElementById("auto-sync-btn"),
     brightnessSlider: document.getElementById("brightness-slider"),
@@ -355,40 +357,92 @@
     els.outputRgb.textContent = `RGB(${r}, ${g}, ${b})`;
   }
 
-  function renderBleStatus(status, detail) {
+  let discoveredBleDevices = [];
+
+  function renderBleDeviceSelect(bleEnabled, selectedDevice) {
+    if (!els.bleDeviceSelect) return;
+    const byUuid = new Map();
+    discoveredBleDevices.forEach((d) => {
+      if (d && d.uuid) byUuid.set(d.uuid, d);
+    });
+    if (selectedDevice && selectedDevice.uuid && !byUuid.has(selectedDevice.uuid)) {
+      byUuid.set(selectedDevice.uuid, {
+        uuid: selectedDevice.uuid,
+        name: selectedDevice.name || "Saved BLE Light",
+      });
+    }
+
+    const activeUuid = bleEnabled && selectedDevice && selectedDevice.uuid ? selectedDevice.uuid : "";
+    const options = [{ uuid: "", label: "Disconnect / Visualizer Only" }];
+    byUuid.forEach((d) => {
+      const rssiSuffix = typeof d.rssi === "number" ? ` (${d.rssi} dBm)` : "";
+      options.push({ uuid: d.uuid, label: `${d.name || d.uuid}${rssiSuffix}` });
+    });
+
+    const sig = options.map((o) => `${o.uuid}:${o.label}`).join("|");
+    if (els.bleDeviceSelect.dataset.sig !== sig) {
+      els.bleDeviceSelect.innerHTML = "";
+      options.forEach((o) => {
+        const opt = document.createElement("option");
+        opt.value = o.uuid;
+        opt.textContent = o.label;
+        els.bleDeviceSelect.appendChild(opt);
+      });
+      els.bleDeviceSelect.dataset.sig = sig;
+    }
+    if (els.bleDeviceSelect.value !== activeUuid) {
+      els.bleDeviceSelect.value = activeUuid;
+    }
+  }
+
+  function renderBleStatus(status, detail, bleEnabled, selectedDevice) {
+    const enabled = Boolean(bleEnabled && selectedDevice && selectedDevice.uuid);
+    renderBleDeviceSelect(enabled, selectedDevice);
+    if (els.reconnectBtn) {
+      els.reconnectBtn.disabled = !enabled;
+    }
+
+    if (!enabled) {
+      els.blePill.dataset.status = "visualizer_only";
+      els.bleText.textContent = "Visualizer Only";
+      return;
+    }
+
+    const devName = selectedDevice.name || "BLE Light";
     const normalized = status || "disconnected";
     els.blePill.dataset.status = normalized;
     if (normalized === "connected") {
-      els.bleText.textContent = detail || "MELK-OA10 42 · Connected";
+      els.bleText.textContent = detail || `${devName} · Connected`;
     } else if (normalized === "scanning") {
-      els.bleText.textContent = detail || "Light Unplugged / Scanning…";
+      els.bleText.textContent = detail || `${devName} · Scanning…`;
     } else if (normalized === "bt_off") {
       els.bleText.textContent = detail || "Bluetooth Off";
     } else if (normalized === "reconnecting") {
-      els.bleText.textContent = detail || "MELK-OA10 42 · Reconnecting";
+      els.bleText.textContent = detail || `${devName} · Reconnecting`;
     } else {
-      els.bleText.textContent = detail || "Disconnected";
+      els.bleText.textContent = detail || `${devName} · Disconnected`;
     }
   }
 
   function renderTrack(track) {
     const t = track || {};
     const playerState = t.player_state || "stopped";
+    const appName = t.app_name ? String(t.app_name).trim() : "";
     els.playerBadge.dataset.state = playerState;
 
     if (playerState === "playing") {
-      els.playerBadgeText.textContent = "Playing";
+      els.playerBadgeText.textContent = appName ? `Playing · ${appName}` : "Playing";
     } else if (playerState === "paused") {
-      els.playerBadgeText.textContent = "Paused";
+      els.playerBadgeText.textContent = appName ? `Paused · ${appName}` : "Paused";
     } else {
-      els.playerBadgeText.textContent = "Spotify Idle";
+      els.playerBadgeText.textContent = "Media Idle";
     }
 
     const hasTrack = Boolean(t.name) && playerState !== "stopped";
-    els.trackTitle.textContent = hasTrack ? t.name : "Nothing playing on Spotify";
+    els.trackTitle.textContent = hasTrack ? t.name : "Nothing playing";
     els.trackArtist.textContent = hasTrack
       ? t.artist || "Unknown Artist"
-      : "Start playback to sync ambient light & lyrics";
+      : "Play music in Spotify, Apple Music, or browser to sync";
     els.trackAlbum.textContent = hasTrack ? t.album || "" : "";
 
     if (hasTrack && t.artwork_url) {
@@ -823,7 +877,7 @@
       applyOffsetReadout(state.lyric_offset_ms);
     }
 
-    renderBleStatus(state.ble_status, state.ble_detail);
+    renderBleStatus(state.ble_status, state.ble_detail, state.ble_enabled, state.selected_device);
     renderAmbient(state.active_hex, state.active_rgb, state.power);
     renderTrack(state.track);
     renderPalette(state.palette, state.selected_swatch_index, state.secondary_swatch_index);
@@ -1269,6 +1323,63 @@
 
   els.powerBtn.addEventListener("click", handlePowerToggle);
   els.zenPowerBtn.addEventListener("click", handlePowerToggle);
+
+  if (els.scanBleBtn) {
+    els.scanBleBtn.addEventListener("click", async () => {
+      els.scanBleBtn.disabled = true;
+      const originalLabel = els.scanBleBtn.textContent;
+      els.scanBleBtn.textContent = "Scanning…";
+      try {
+        const res = await fetch("/api/ble/scan");
+        if (!res.ok) {
+          throw new Error(`BLE scan failed (${res.status})`);
+        }
+        const data = await res.json();
+        discoveredBleDevices = Array.isArray(data.devices) ? data.devices : [];
+        showError("");
+        renderBleDeviceSelect(
+          Boolean(currentState && currentState.ble_enabled),
+          currentState ? currentState.selected_device : null
+        );
+      } catch (err) {
+        showError(err.message || "Failed to scan for Bluetooth lights.");
+      } finally {
+        els.scanBleBtn.disabled = false;
+        els.scanBleBtn.textContent = originalLabel;
+      }
+    });
+  }
+
+  if (els.bleDeviceSelect) {
+    els.bleDeviceSelect.addEventListener("change", async () => {
+      const uuid = els.bleDeviceSelect.value;
+      const found = discoveredBleDevices.find((d) => d.uuid === uuid);
+      const selectedName =
+        found?.name ||
+        (currentState && currentState.selected_device && currentState.selected_device.uuid === uuid
+          ? currentState.selected_device.name
+          : "BLE Light");
+      try {
+        const res = await fetch("/api/ble/device", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(
+            uuid
+              ? { uuid, name: selectedName, ble_enabled: true }
+              : { uuid: null, name: null, ble_enabled: false }
+          ),
+        });
+        if (!res.ok) {
+          throw new Error(`Failed to update BLE device (${res.status})`);
+        }
+        const data = await res.json();
+        showError("");
+        renderState(data && data.state ? data.state : data);
+      } catch (err) {
+        showError(err.message || "Failed to update BLE light device.");
+      }
+    });
+  }
 
   if (els.reconnectBtn) {
     els.reconnectBtn.addEventListener("click", async () => {

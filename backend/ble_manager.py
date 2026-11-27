@@ -3,24 +3,60 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
-from typing import Awaitable, Callable, Literal, Optional
+from pathlib import Path
+from typing import Any, Awaitable, Callable, Literal, Optional
 
 logger = logging.getLogger(__name__)
 
 BleStatus = Literal["connected", "scanning", "bt_off", "disconnected"]
-MELK_BIN = os.environ.get("MELK_BIN_PATH") or "/Users/abhipro/.local/bin/melk"
+_DEFAULT_REPO_MELK = Path(__file__).resolve().parent.parent / "ble-bridge" / "melk"
+_LOCAL_MELK = Path.home() / ".local" / "bin" / "melk"
+MELK_BIN = (
+    os.environ.get("MELK_BIN_PATH", "").strip()
+    or (str(_LOCAL_MELK) if _LOCAL_MELK.exists() else str(_DEFAULT_REPO_MELK))
+)
+CONFIG_PATH = Path.home() / "Library" / "Application Support" / "ChromaPulse" / "config.json"
 
-DEFAULT_BLE_DETAILS: dict[BleStatus, str] = {
-    "connected": "Connected: MELK-OA10 42",
-    "scanning": "Light unplugged / scanning…",
-    "bt_off": "Bluetooth is turned off",
-    "disconnected": "Light disconnected",
-}
+
+def load_ble_config() -> tuple[bool, Optional[dict[str, str]]]:
+    """Load persisted BLE enabled flag and selected_device from config.json."""
+    try:
+        if not CONFIG_PATH.exists():
+            return (False, None)
+        data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        selected_raw = data.get("selected_device")
+        selected: Optional[dict[str, str]] = None
+        if isinstance(selected_raw, dict) and isinstance(selected_raw.get("uuid"), str) and selected_raw["uuid"].strip():
+            selected = {
+                "uuid": selected_raw["uuid"].strip(),
+                "name": str(selected_raw.get("name") or "BLE Light").strip(),
+            }
+        if selected is None:
+            return (False, None)
+        ble_enabled = bool(data.get("ble_enabled", True))
+        return (ble_enabled, selected)
+    except Exception as exc:
+        logger.warning("Failed to load BLE config: %s", exc)
+        return (False, None)
 
 
-def parse_ble_state(line: str) -> Optional[tuple[BleStatus, str]]:
+def save_ble_config(ble_enabled: bool, selected_device: Optional[dict[str, str]]) -> None:
+    """Persist BLE enabled flag and selected_device to config.json."""
+    try:
+        CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "ble_enabled": bool(ble_enabled and selected_device is not None),
+            "selected_device": selected_device,
+        }
+        CONFIG_PATH.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    except Exception as exc:
+        logger.warning("Failed to save BLE config: %s", exc)
+
+
+def parse_ble_state(line: str, device_name: str = "BLE Light") -> Optional[tuple[BleStatus, str]]:
     """Infer BLE connection state and human-readable detail from a daemon stdout line."""
     lower = line.strip().lower()
     if not lower:
@@ -30,11 +66,11 @@ def parse_ble_state(line: str) -> Optional[tuple[BleStatus, str]]:
     if lower.startswith("state:bt_unauthorized"):
         return ("bt_off", "Bluetooth permission required")
     if lower.startswith("state:scanning") or "reconnecting" in lower or "scanning" in lower or "connecting" in lower:
-        return ("scanning", "Light unplugged / scanning…")
+        return ("scanning", f"{device_name} · Scanning…")
     if lower.startswith("state:disconnected") or "not connected" in lower or "disconnected" in lower:
-        return ("disconnected", "Light disconnected")
+        return ("disconnected", f"{device_name} · Disconnected")
     if lower.startswith("state:connected") or lower == "status connected" or lower == "connected" or "ready" in lower:
-        return ("connected", "Connected: MELK-OA10 42")
+        return ("connected", f"{device_name} · Connected")
     return None
 
 
@@ -51,15 +87,37 @@ class BLEManager:
         self,
         on_status_change: Optional[Callable[[BleStatus, str], Awaitable[None]]] = None,
         melk_path: Optional[str] = None,
+        device_uuid: Optional[str] = None,
+        device_name: Optional[str] = None,
+        enabled: bool = False,
     ) -> None:
         self._melk_path = melk_path or os.environ.get("MELK_BIN_PATH") or MELK_BIN
         self._on_status_change = on_status_change
+        self._device_uuid: Optional[str] = device_uuid
+        self._device_name: Optional[str] = device_name
+        self._enabled: bool = bool(enabled and device_uuid)
         self._status: BleStatus = "disconnected"
-        self._detail: str = DEFAULT_BLE_DETAILS["disconnected"]
+        self._detail: str = "Visualizer Only" if not self._enabled else f"{self._device_label} · Disconnected"
         self._proc: Optional[asyncio.subprocess.Process] = None
         self._supervisor_task: Optional[asyncio.Task[None]] = None
         self._stop_event = asyncio.Event()
         self._write_lock = asyncio.Lock()
+
+    @property
+    def _device_label(self) -> str:
+        return self._device_name or "BLE Light"
+
+    @property
+    def enabled(self) -> bool:
+        return self._enabled
+
+    @property
+    def device_uuid(self) -> Optional[str]:
+        return self._device_uuid
+
+    @property
+    def device_name(self) -> Optional[str]:
+        return self._device_name
 
     @property
     def status(self) -> BleStatus:
@@ -72,7 +130,12 @@ class BLEManager:
         return self._detail
 
     async def _set_status(self, new_status: BleStatus, detail: Optional[str] = None) -> None:
-        resolved_detail = detail if detail is not None else DEFAULT_BLE_DETAILS[new_status]
+        if detail is not None:
+            resolved_detail = detail
+        elif not self._enabled:
+            resolved_detail = "Visualizer Only"
+        else:
+            resolved_detail = f"{self._device_label} · {new_status.capitalize()}"
         if new_status == self._status and resolved_detail == self._detail:
             return
         self._status = new_status
@@ -85,11 +148,50 @@ class BLEManager:
                 logger.warning("BLE status callback error: %s", exc)
 
     async def start(self) -> None:
-        """Start the daemon supervisor task."""
+        """Start the daemon supervisor task if BLE is enabled and a device UUID is set."""
+        if not self._enabled or not self._device_uuid:
+            await self._set_status("disconnected", "Visualizer Only")
+            return
         if self._supervisor_task and not self._supervisor_task.done():
             return
         self._stop_event.clear()
         self._supervisor_task = asyncio.create_task(self._supervise(), name="ble-supervisor")
+
+    async def configure(
+        self,
+        enabled: bool,
+        device_uuid: Optional[str] = None,
+        device_name: Optional[str] = None,
+    ) -> None:
+        """Reconfigure the active BLE device or switch to Visualizer-Only mode."""
+        await self.stop()
+        self._device_uuid = device_uuid
+        self._device_name = device_name
+        self._enabled = bool(enabled and device_uuid)
+        if self._enabled:
+            await self.start()
+        else:
+            await self._set_status("disconnected", "Visualizer Only")
+
+    async def scan_devices(self) -> list[dict[str, Any]]:
+        """Run `melk --scan` and return discovered BLE light peripherals."""
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                self._melk_path,
+                "--scan",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=8.0)
+            if proc.returncode != 0:
+                logger.warning("melk --scan failed: %s", stderr.decode("utf-8", errors="replace").strip())
+                return []
+            raw = stdout.decode("utf-8", errors="replace").strip()
+            parsed = json.loads(raw) if raw else []
+            return parsed if isinstance(parsed, list) else []
+        except Exception as exc:
+            logger.warning("BLE scan failed: %s", exc)
+            return []
 
     async def stop(self) -> None:
         """Stop the daemon and supervisor cleanly."""
@@ -144,21 +246,23 @@ class BLEManager:
                 logger.debug("melk stderr: %s", line)
             else:
                 logger.debug("melk stdout: %s", line)
-            parsed = parse_ble_state(line)
+            parsed = parse_ble_state(line, device_name=self._device_label)
             if parsed:
                 await self._set_status(parsed[0], parsed[1])
 
     async def _supervise(self) -> None:
-        """Keep `melk --daemon` running, restarting with backoff if it crashes."""
+        """Keep `melk --daemon --uuid <uuid>` running, restarting with backoff if it crashes."""
         backoff = 1.0
         loop = asyncio.get_running_loop()
-        while not self._stop_event.is_set():
+        while not self._stop_event.is_set() and self._enabled and self._device_uuid:
             started_at = loop.time()
             try:
-                await self._set_status("scanning", "Light unplugged / scanning…")
+                await self._set_status("scanning", f"{self._device_label} · Scanning…")
                 self._proc = await asyncio.create_subprocess_exec(
                     self._melk_path,
                     "--daemon",
+                    "--uuid",
+                    self._device_uuid,
                     stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
@@ -209,10 +313,12 @@ class BLEManager:
                 return False
 
     async def reconnect(self) -> bool:
-        """Send RECONNECT to the running daemon, or start it if not running."""
+        """Send RECONNECT to the running daemon, or start it if enabled."""
+        if not self._enabled or not self._device_uuid:
+            return False
         proc = self._proc
         if proc and proc.returncode is None:
-            await self._set_status("scanning", "Light unplugged / scanning…")
+            await self._set_status("scanning", f"{self._device_label} · Scanning…")
             return await self.send_command("RECONNECT")
         await self.start()
         return True

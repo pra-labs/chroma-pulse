@@ -121,9 +121,9 @@
               +0.1s
             </button>
           </div>
-          <div id="ble-pill" class="ble-pill" data-status="disconnected" role="status" aria-live="polite">
+          <div id="ble-pill" class="ble-pill" data-status="visualizer_only" role="status" aria-live="polite">
             <span class="ble-indicator" aria-hidden="true"></span>
-            <span id="ble-text">MELK-OA10 42 · Disconnected</span>
+            <span id="ble-text">Visualizer Only</span>
           </div>
 
           <button
@@ -413,6 +413,18 @@
                       />
                     </div>
                   </div>
+                </div>
+
+                <div class="control-group ble-device-group">
+                  <div class="control-label-row">
+                    <label class="control-label" for="ble-device-select">BLE Light Device</label>
+                    <button id="scan-ble-btn" type="button" class="scan-ble-btn">
+                      Scan for Lights
+                    </button>
+                  </div>
+                  <select id="ble-device-select" class="ble-device-select" aria-label="Select BLE Light Device">
+                    <option value="">Disconnect / Visualizer Only</option>
+                  </select>
                 </div>
 
                 <div class="dock-row-reconnect">

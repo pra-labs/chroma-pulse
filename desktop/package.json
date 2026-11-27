@@ -23,8 +23,8 @@
         "dmg"
       ],
       "extendInfo": {
-        "NSBluetoothAlwaysUsageDescription": "ChromaPulse connects to your MELK-OA10 neon rope light over Bluetooth Low Energy.",
-        "NSAppleEventsUsageDescription": "ChromaPulse reads the currently playing track and playback position from Spotify Desktop."
+        "NSBluetoothAlwaysUsageDescription": "ChromaPulse connects to nearby MELK / ELK-BLEDOM LED lights over Bluetooth Low Energy.",
+        "NSAppleEventsUsageDescription": "ChromaPulse reads the currently playing track and playback position from Spotify or Apple Music."
       }
     },
     "extraResources": [
@@ -45,6 +45,10 @@
       {
         "from": "../ble-bridge/melk",
         "to": "melk"
+      },
+      {
+        "from": "../ble-bridge/nowplaying",
+        "to": "nowplaying"
       }
     ],
     "directories": {

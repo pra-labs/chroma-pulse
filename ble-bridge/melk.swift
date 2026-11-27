@@ -1,9 +1,40 @@
 import Foundation
 import CoreBluetooth
 
-let targetUUID = UUID(uuidString: "D56C62C9-E407-33E3-E898-B73E52E3245E")!
 let serviceUUID = CBUUID(string: "FFF0")
 let charUUID = CBUUID(string: "FFF3")
+
+func isSupportedLight(name: String, advertisementData: [String: Any]) -> Bool {
+    let upper = name.uppercased()
+    if upper.hasPrefix("MELK") || upper.hasPrefix("ELK") || upper.contains("MELK") || upper.contains("ELK-BLEDOM") {
+        return true
+    }
+    if let serviceUUIDs = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID],
+       serviceUUIDs.contains(serviceUUID) {
+        return true
+    }
+    return false
+}
+
+func loadConfiguredUUID() -> UUID? {
+    let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+    guard let configURL = appSupport?.appendingPathComponent("ChromaPulse/config.json"),
+          let data = try? Data(contentsOf: configURL),
+          let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        return nil
+    }
+    if let enabled = obj["ble_enabled"] as? Bool, !enabled {
+        return nil
+    }
+    if let selected = obj["selected_device"] as? [String: Any],
+       let uuidStr = selected["uuid"] as? String {
+        return UUID(uuidString: uuidStr)
+    }
+    if let uuidStr = obj["uuid"] as? String {
+        return UUID(uuidString: uuidStr)
+    }
+    return nil
+}
 
 let namedColors: [String: (UInt8, UInt8, UInt8)] = [
     "red": (255, 0, 0),
@@ -79,16 +110,18 @@ class LightController: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     var central: CBCentralManager!
     var target: CBPeripheral?
     let payload: [UInt8]
+    let targetUUID: UUID?
 
-    init(payload: [UInt8]) {
+    init(payload: [UInt8], targetUUID: UUID?) {
         self.payload = payload
+        self.targetUUID = targetUUID
         super.init()
         self.central = CBCentralManager(delegate: self, queue: nil)
     }
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         if central.state == .poweredOn {
-            if let p = central.retrievePeripherals(withIdentifiers: [targetUUID]).first {
+            if let uuid = targetUUID, let p = central.retrievePeripherals(withIdentifiers: [uuid]).first {
                 self.target = p
                 p.delegate = self
                 central.connect(p, options: nil)
@@ -96,7 +129,7 @@ class LightController: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
                 central.scanForPeripherals(withServices: nil, options: nil)
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 8.0) {
-                fputs("Timeout connecting to MELK-OA10.\n", stderr)
+                fputs("Timeout connecting to BLE light.\n", stderr)
                 exit(1)
             }
         } else if central.state == .unauthorized || central.state == .poweredOff {
@@ -107,7 +140,13 @@ class LightController: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
 
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
         let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name ?? ""
-        if name.contains("MELK") {
+        let matched: Bool
+        if let uuid = targetUUID {
+            matched = peripheral.identifier == uuid
+        } else {
+            matched = isSupportedLight(name: name, advertisementData: advertisementData)
+        }
+        if matched {
             central.stopScan()
             self.target = peripheral
             peripheral.delegate = self
@@ -157,6 +196,8 @@ class DaemonController: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     private var central: CBCentralManager!
     private var target: CBPeripheral?
     private var writeChar: CBCharacteristic?
+    private let targetUUID: UUID?
+    private let visualizerOnly: Bool
 
     private var backoffSeconds: Double = 1.0
     private let maxBackoffSeconds: Double = 10.0
@@ -168,9 +209,13 @@ class DaemonController: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     private var currentRGB: (UInt8, UInt8, UInt8) = (255, 255, 255)
     private var fadeTimer: DispatchSourceTimer?
 
-    override init() {
+    init(targetUUID: UUID?, visualizerOnly: Bool = false) {
+        self.targetUUID = targetUUID
+        self.visualizerOnly = visualizerOnly
         super.init()
-        self.central = CBCentralManager(delegate: self, queue: bleQueue)
+        if !visualizerOnly {
+            self.central = CBCentralManager(delegate: self, queue: bleQueue)
+        }
     }
 
     func start() {
@@ -198,22 +243,24 @@ class DaemonController: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
             guard let self = self else { return }
             self.isShuttingDown = true
             self.cancelAllTimers()
-            if self.central.state == .poweredOn, self.central.isScanning {
-                self.central.stopScan()
-            }
-            if let p = self.target {
-                self.central.cancelPeripheralConnection(p)
+            if !self.visualizerOnly, let c = self.central {
+                if c.state == .poweredOn, c.isScanning {
+                    c.stopScan()
+                }
+                if let p = self.target {
+                    c.cancelPeripheralConnection(p)
+                }
             }
             exit(0)
         }
     }
 
     private func connectOrScan() {
-        guard !isShuttingDown, central.state == .poweredOn else { return }
+        guard !visualizerOnly, !isShuttingDown, central.state == .poweredOn else { return }
         cancelReconnectTimer()
         cancelScanTimer()
         emit("STATE:scanning")
-        if let p = central.retrievePeripherals(withIdentifiers: [targetUUID]).first {
+        if let uuid = targetUUID, let p = central.retrievePeripherals(withIdentifiers: [uuid]).first {
             self.target = p
             p.delegate = self
             central.connect(p, options: nil)
@@ -393,6 +440,11 @@ class DaemonController: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
             emit("OK")
 
         case "RECONNECT":
+            if visualizerOnly {
+                emit("STATE:disconnected")
+                emit("OK")
+                return
+            }
             cancelReconnectTimer()
             cancelScanTimer()
             if central.state == .poweredOn, central.isScanning {
@@ -434,7 +486,13 @@ class DaemonController: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
 
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
         let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name ?? ""
-        if name.contains("MELK") {
+        let matched: Bool
+        if let uuid = targetUUID {
+            matched = peripheral.identifier == uuid
+        } else {
+            matched = isSupportedLight(name: name, advertisementData: advertisementData)
+        }
+        if matched {
             cancelScanTimer()
             central.stopScan()
             self.target = peripheral
@@ -482,27 +540,127 @@ class DaemonController: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     }
 }
 
+// MARK: - BLE Device Scanner
+
+struct ScannedDevice: Encodable {
+    let uuid: String
+    let name: String
+    let rssi: Int
+}
+
+class ScanController: NSObject, CBCentralManagerDelegate {
+    private let bleQueue = DispatchQueue(label: "melk.scan")
+    private var central: CBCentralManager!
+    private var discovered: [String: ScannedDevice] = [:]
+    private var finished = false
+
+    func start() {
+        self.central = CBCentralManager(delegate: self, queue: bleQueue)
+    }
+
+    private func finishAndExit() {
+        guard !finished else { return }
+        finished = true
+        if central.state == .poweredOn, central.isScanning {
+            central.stopScan()
+        }
+        let sorted = discovered.values.sorted { $0.rssi > $1.rssi }
+        let encoder = JSONEncoder()
+        if let data = try? encoder.encode(sorted), let json = String(data: data, encoding: .utf8) {
+            print(json)
+        } else {
+            print("[]")
+        }
+        fflush(stdout)
+        exit(0)
+    }
+
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        switch central.state {
+        case .poweredOn:
+            central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+            bleQueue.asyncAfter(deadline: .now() + 3.5) { [weak self] in
+                self?.finishAndExit()
+            }
+        case .poweredOff, .unauthorized, .unsupported:
+            finishAndExit()
+        default:
+            break
+        }
+    }
+
+    func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        let rawName = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name ?? ""
+        guard isSupportedLight(name: rawName, advertisementData: advertisementData) else { return }
+        let uuid = peripheral.identifier.uuidString
+        let displayName = rawName.isEmpty ? "BLE Light (\(uuid.prefix(6)))" : rawName
+        let rssiVal = RSSI.intValue == 127 ? -99 : RSSI.intValue
+        discovered[uuid] = ScannedDevice(uuid: uuid, name: displayName, rssi: rssiVal)
+    }
+}
+
 // MARK: - Entry Point
 
-if CommandLine.arguments.contains("--daemon") {
-    let daemon = DaemonController()
+let rawArgs = CommandLine.arguments
+var isDaemon = false
+var isScan = false
+var isNone = false
+var cliUUID: UUID? = nil
+var positionalArgs: [String] = [rawArgs.first ?? "melk"]
+
+var idx = 1
+while idx < rawArgs.count {
+    let arg = rawArgs[idx]
+    switch arg {
+    case "--daemon":
+        isDaemon = true
+    case "--scan":
+        isScan = true
+    case "--none":
+        isNone = true
+    case "--uuid":
+        if idx + 1 < rawArgs.count {
+            cliUUID = UUID(uuidString: rawArgs[idx + 1])
+            idx += 1
+        }
+    default:
+        positionalArgs.append(arg)
+    }
+    idx += 1
+}
+
+if isScan {
+    let scanner = ScanController()
+    scanner.start()
+    RunLoop.main.run()
+} else if isDaemon {
+    let resolvedUUID = isNone ? nil : (cliUUID ?? loadConfiguredUUID())
+    let daemon = DaemonController(targetUUID: resolvedUUID, visualizerOnly: isNone)
+    if isNone {
+        emit("STATE:disconnected")
+    }
     daemon.start()
     RunLoop.main.run()
+} else if isNone {
+    emit("OK")
+    exit(0)
 } else {
-    guard let payload = parseCommand(CommandLine.arguments) else {
+    guard let payload = parseCommand(positionalArgs) else {
         fputs("""
         Usage:
-          melk on
-          melk off
-          melk color <hex|name|r g b>   (names: \(namedColors.keys.sorted().joined(separator: ", ")))
-          melk brightness <0-100>
-          melk --daemon
+          melk on [--uuid <uuid>]
+          melk off [--uuid <uuid>]
+          melk color <hex|name|r g b> [--uuid <uuid>]   (names: \(namedColors.keys.sorted().joined(separator: ", ")))
+          melk brightness <0-100> [--uuid <uuid>]
+          melk --scan
+          melk --daemon [--uuid <uuid> | --none]
 
         """, stderr)
         exit(2)
     }
 
-    let controller = LightController(payload: payload)
+    let resolvedUUID = cliUUID ?? loadConfiguredUUID()
+    let controller = LightController(payload: payload, targetUUID: resolvedUUID)
     _ = controller
     RunLoop.main.run()
 }

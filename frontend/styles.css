@@ -382,6 +382,16 @@ input:focus-visible,
   box-shadow: 0 0 10px rgba(239, 68, 68, 0.65);
 }
 
+.ble-pill[data-status="visualizer_only"] {
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.ble-pill[data-status="visualizer_only"] .ble-indicator {
+  background-color: #94a3b8;
+  box-shadow: 0 0 8px rgba(148, 163, 184, 0.45);
+}
+
 @keyframes pulse-dot {
   0%,
   100% {
@@ -1162,6 +1172,50 @@ input:focus-visible,
   background: rgba(239, 68, 68, 0.15);
   border-color: rgba(239, 68, 68, 0.4);
   color: #fca5a5;
+}
+
+.ble-device-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.scan-ble-btn {
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 160ms ease, opacity 160ms ease;
+}
+
+.scan-ble-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.scan-ble-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.ble-device-select {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(15, 23, 42, 0.72);
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  font-family: inherit;
+  outline: none;
+  cursor: pointer;
+}
+
+.ble-device-select:focus-visible {
+  border-color: var(--border-strong);
 }
 
 .dock-row-reconnect {

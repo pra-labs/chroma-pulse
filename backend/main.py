@@ -12,14 +12,14 @@ from pathlib import Path
 from typing import Any, Literal, Optional, Union
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from backend.ble_manager import BLEManager, BleStatus
+from backend.ble_manager import BLEManager, BleStatus, load_ble_config, save_ble_config
 from backend.color_engine import ColorEngine, DEFAULT_PALETTE, format_swatch, rgb_to_hex
 from backend.lyrics_engine import LyricsEngine
-from backend.spotify_watcher import SpotifyWatcher, TrackInfo, control_spotify, poll_spotify
+from backend.media_watcher import MediaWatcher, TrackInfo, control_media, poll_media
 
 logging.basicConfig(
     level=logging.INFO,
@@ -57,9 +57,19 @@ class ControlPayload(BaseModel):
 
 
 class PlaybackPayload(BaseModel):
-    """JSON payload accepted by POST /api/spotify/playback."""
+    """JSON payload accepted by POST /api/spotify/playback and /api/media/playback."""
 
-    action: Literal["playpause", "next", "previous"]
+    action: Literal["playpause", "next", "previous", "seek"]
+    position_ms: Optional[int] = Field(default=None, ge=0)
+    position_sec: Optional[float] = Field(default=None, ge=0.0)
+
+
+class BleDevicePayload(BaseModel):
+    """JSON payload accepted by POST /api/ble/device."""
+
+    uuid: Optional[str] = None
+    name: Optional[str] = None
+    ble_enabled: Optional[bool] = None
 
 
 def _parse_color(color: Union[str, list[int]]) -> tuple[int, int, int]:
@@ -100,6 +110,9 @@ class AppState:
     """Centralized reactive state with SSE subscriber fan-out."""
 
     def __init__(self) -> None:
+        ble_enabled, selected_device = load_ble_config()
+        self.ble_enabled: bool = ble_enabled
+        self.selected_device: Optional[dict[str, str]] = selected_device
         self.ble_status: BleStatus = "disconnected"
         self.power: bool = True
         self.brightness: int = 100
@@ -120,13 +133,19 @@ class AppState:
         self.secondary_swatch_index: Optional[int] = 1
         self.light_motion: str = "static"
         self.drift_speed_ms: int = 6000
-        self.ble_detail: str = "Light unplugged / scanning…"
+        self.ble_detail: str = (
+            f"{selected_device['name']} · Scanning…"
+            if (ble_enabled and selected_device)
+            else "Visualizer Only"
+        )
         self._subscribers: set[asyncio.Queue[str]] = set()
         self._lock = asyncio.Lock()
 
     def snapshot(self) -> dict[str, Any]:
         """Return a JSON-serializable snapshot of the full application state."""
         return {
+            "ble_enabled": self.ble_enabled,
+            "selected_device": dict(self.selected_device) if self.selected_device else None,
             "ble_status": self.ble_status,
             "ble_detail": self.ble_detail,
             "power": self.power,
@@ -252,26 +271,36 @@ async def _on_track_change(info: TrackInfo) -> None:
         identity_changed = (info.id != prev_id) or (
             (info.name, info.artist) != (prev_name, prev_artist)
         )
-        artwork_changed = bool(info.artwork_url and info.artwork_url != prev_artwork_url)
-        state.track = info.to_dict()
+        artwork_changed = bool(
+            (info.artwork_url and info.artwork_url != prev_artwork_url)
+            or (info.artwork_data and not prev_artwork_url)
+        )
+        track_dict = info.to_dict()
+        if not track_dict.get("artwork_url") and info.id and (
+            info.artwork_data or color_engine.get_cached_artwork_path(info.id) is not None
+        ):
+            track_dict["artwork_url"] = f"/api/artwork/{info.id}"
+        state.track = track_dict
 
         if identity_changed or artwork_changed:
             if identity_changed:
                 state.lyric_offset_ms = 0
             if not info.id:
                 state.lyrics = _empty_lyrics()
+                state.palette = [format_swatch(c) for c in DEFAULT_PALETTE]
             else:
                 async def _fetch_palette() -> list[dict[str, Any]]:
-                    if info.id and info.artwork_url:
+                    if info.id and (info.artwork_data or info.artwork_url):
                         return await color_engine.get_palette(
                             info.id,
                             info.artwork_url,
                             min_saturation=state.saturation_boost,
+                            artwork_data=info.artwork_data,
                         )
                     return [format_swatch(c) for c in DEFAULT_PALETTE]
 
                 async def _fetch_lyrics() -> dict[str, Any]:
-                    if info.id and info.name and not info.id.startswith("spotify:ad:"):
+                    if info.id and info.name:
                         return await lyrics_engine.get_lyrics(
                             track_id=info.id,
                             track_name=info.name,
@@ -326,8 +355,13 @@ async def _on_track_change(info: TrackInfo) -> None:
         state.broadcast()
 
 
-ble_manager = BLEManager(on_status_change=_on_ble_status)
-spotify_watcher = SpotifyWatcher(on_change=_on_track_change, poll_interval=0.5)
+ble_manager = BLEManager(
+    on_status_change=_on_ble_status,
+    device_uuid=state.selected_device["uuid"] if state.selected_device else None,
+    device_name=state.selected_device["name"] if state.selected_device else None,
+    enabled=state.ble_enabled,
+)
+media_watcher = MediaWatcher(on_change=_on_track_change, poll_interval=1.0)
 
 
 class _BeatDetector:
@@ -504,9 +538,9 @@ async def motion_loop() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Manage BLE daemon, Spotify watcher, and physical LED motion loop lifecycle."""
+    """Manage BLE daemon, Now Playing watcher, and physical LED motion loop lifecycle."""
     await ble_manager.start()
-    await spotify_watcher.start()
+    await media_watcher.start()
     motion_task = asyncio.create_task(motion_loop(), name="led-motion-loop")
     try:
         yield
@@ -516,17 +550,66 @@ async def lifespan(_app: FastAPI):
             await motion_task
         except asyncio.CancelledError:
             pass
-        await spotify_watcher.stop()
+        await media_watcher.stop()
         await ble_manager.shutdown_with_off()
 
 
-app = FastAPI(title="Spotify Melk Sync", lifespan=lifespan)
+app = FastAPI(title="ChromaPulse", lifespan=lifespan)
 
 
 @app.get("/api/status")
 async def get_status() -> dict[str, Any]:
     """Return the full current application state."""
     return state.snapshot()
+
+
+@app.get("/api/artwork/{track_id}")
+async def get_artwork(track_id: str) -> FileResponse:
+    """Serve cached album artwork bytes for a given track hash."""
+    art_path = color_engine.get_cached_artwork_path(track_id)
+    if art_path is None:
+        raise HTTPException(status_code=404, detail="Artwork not found")
+    return FileResponse(art_path, media_type="image/jpeg")
+
+
+@app.get("/api/ble/scan")
+async def get_ble_scan() -> dict[str, Any]:
+    """Scan for nearby MELK / ELK-BLEDOM / FFF0 BLE lights."""
+    devices = await ble_manager.scan_devices()
+    return {"devices": devices}
+
+
+@app.post("/api/ble/device")
+async def post_ble_device(payload: BleDevicePayload) -> dict[str, Any]:
+    """Select a BLE light device or switch to Visualizer-Only mode."""
+    async with state._lock:
+        if payload.ble_enabled is False or not payload.uuid:
+            state.ble_enabled = False
+            if payload.uuid == "":
+                state.selected_device = None
+            save_ble_config(False, state.selected_device)
+            await ble_manager.configure(
+                enabled=False,
+                device_uuid=state.selected_device["uuid"] if state.selected_device else None,
+                device_name=state.selected_device["name"] if state.selected_device else None,
+            )
+            state.ble_status = "disconnected"
+            state.ble_detail = "Visualizer Only"
+        else:
+            uuid = payload.uuid.strip()
+            name = (payload.name or "BLE Light").strip()
+            state.selected_device = {"uuid": uuid, "name": name}
+            state.ble_enabled = True
+            save_ble_config(True, state.selected_device)
+            await ble_manager.configure(
+                enabled=True,
+                device_uuid=uuid,
+                device_name=name,
+            )
+            state.ble_status = ble_manager.status
+            state.ble_detail = ble_manager.detail
+        state.broadcast()
+        return state.snapshot()
 
 
 @app.post("/api/ble/reconnect")
@@ -536,12 +619,16 @@ async def post_ble_reconnect() -> dict[str, Any]:
     return state.snapshot()
 
 
+@app.post("/api/media/playback")
 @app.post("/api/spotify/playback")
-async def post_spotify_playback(payload: PlaybackPayload) -> dict[str, Any]:
-    """Control Spotify playback and immediately refresh track state."""
-    await control_spotify(payload.action)
+async def post_media_playback(payload: PlaybackPayload) -> dict[str, Any]:
+    """Control system media playback and immediately refresh track state."""
+    pos_sec = payload.position_sec
+    if pos_sec is None and payload.position_ms is not None:
+        pos_sec = payload.position_ms / 1000.0
+    await control_media(payload.action, position_sec=pos_sec)
     await asyncio.sleep(0.15)
-    info = await poll_spotify()
+    info = await poll_media()
     if info is not None:
         await _on_track_change(info)
     return state.snapshot()
