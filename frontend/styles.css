@@ -143,7 +143,8 @@ input:focus-visible,
 .app-shell {
   position: relative;
   z-index: 1;
-  min-height: 100dvh;
+  height: 100vh;
+  overflow: hidden;
   max-width: 1440px;
   margin: 0 auto;
   padding: 18px 28px 24px;
@@ -441,7 +442,7 @@ input:focus-visible,
   display: grid;
   grid-template-columns: minmax(320px, 390px) minmax(0, 1fr);
   gap: 44px;
-  align-items: center;
+  align-items: stretch;
 }
 
 .app-shell[data-zen="true"] .stage-grid {
@@ -704,12 +705,19 @@ input:focus-visible,
   flex-direction: column;
   gap: 20px;
   min-width: 0;
-  max-height: calc(100vh - 88px);
+  min-height: 0;
+  height: 100%;
+  max-height: calc(100vh - 76px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding-right: 6px;
-  padding-bottom: 28px;
+  padding-bottom: 48px;
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+.left-column > * {
+  flex-shrink: 0;
 }
 
 .left-column::-webkit-scrollbar {
@@ -1209,6 +1217,12 @@ input:focus-visible,
   background: rgba(239, 68, 68, 0.15);
   border-color: rgba(239, 68, 68, 0.4);
   color: #fca5a5;
+}
+
+.edge-glow-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .ble-device-group {
