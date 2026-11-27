@@ -1301,6 +1301,22 @@
     sendControl({ lyric_offset_delta_ms: 100 });
   });
 
+  if (els.artworkImg) {
+    els.artworkImg.addEventListener("error", () => {
+      els.artworkImg.hidden = true;
+      els.artworkImg.removeAttribute("src");
+      if (els.artworkPlaceholder) {
+        els.artworkPlaceholder.hidden = false;
+      }
+    });
+  }
+  if (els.backdropArt) {
+    els.backdropArt.addEventListener("error", () => {
+      els.backdropArt.hidden = true;
+      els.backdropArt.removeAttribute("src");
+    });
+  }
+
   // ==========================================================================
   // Spotify Playback Transport Controls
   // ==========================================================================
