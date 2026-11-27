@@ -427,6 +427,25 @@
                   </select>
                 </div>
 
+                <div class="control-group wled-device-group">
+                  <div class="control-label-row">
+                    <label class="control-label" for="wled-host-input">WLED / ESP32 Wi-Fi</label>
+                    <span id="wled-status-badge" class="control-value mono">Off</span>
+                  </div>
+                  <div class="wled-input-row">
+                    <input
+                      id="wled-host-input"
+                      class="wled-host-input"
+                      type="text"
+                      placeholder="wled.local or 192.168.1.x"
+                      aria-label="WLED controller host or IP"
+                    />
+                    <button id="wled-connect-btn" type="button" class="scan-ble-btn">
+                      Connect
+                    </button>
+                  </div>
+                </div>
+
                 <div class="dock-row-reconnect">
                   <button id="reconnect-btn" type="button">
                     Reconnect Now

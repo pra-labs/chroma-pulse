@@ -47,11 +47,17 @@ def save_ble_config(ble_enabled: bool, selected_device: Optional[dict[str, str]]
     """Persist BLE enabled flag and selected_device to config.json."""
     try:
         CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
-            "ble_enabled": bool(ble_enabled and selected_device is not None),
-            "selected_device": selected_device,
-        }
-        CONFIG_PATH.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        existing: dict[str, Any] = {}
+        if CONFIG_PATH.exists():
+            try:
+                loaded = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    existing = loaded
+            except Exception:
+                existing = {}
+        existing["ble_enabled"] = bool(ble_enabled and selected_device is not None)
+        existing["selected_device"] = selected_device
+        CONFIG_PATH.write_text(json.dumps(existing, indent=2), encoding="utf-8")
     except Exception as exc:
         logger.warning("Failed to save BLE config: %s", exc)
 

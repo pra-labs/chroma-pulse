@@ -20,6 +20,7 @@ from backend.ble_manager import BLEManager, BleStatus, load_ble_config, save_ble
 from backend.color_engine import ColorEngine, DEFAULT_PALETTE, format_swatch, rgb_to_hex
 from backend.lyrics_engine import LyricsEngine
 from backend.media_watcher import MediaWatcher, TrackInfo, control_media, poll_media
+from backend.wled_manager import WLEDManager, WledStatus, load_wled_config, save_wled_config
 
 logging.basicConfig(
     level=logging.INFO,
@@ -72,6 +73,13 @@ class BleDevicePayload(BaseModel):
     ble_enabled: Optional[bool] = None
 
 
+class WledConfigPayload(BaseModel):
+    """JSON payload accepted by POST /api/wled/config."""
+
+    enabled: bool = False
+    host: Optional[str] = None
+
+
 def _parse_color(color: Union[str, list[int]]) -> tuple[int, int, int]:
     """Parse '#RRGGBB' or [r, g, b] into a validated (r, g, b) tuple."""
     if isinstance(color, str):
@@ -111,9 +119,14 @@ class AppState:
 
     def __init__(self) -> None:
         ble_enabled, selected_device = load_ble_config()
+        wled_enabled, wled_host = load_wled_config()
         self.ble_enabled: bool = ble_enabled
         self.selected_device: Optional[dict[str, str]] = selected_device
         self.ble_status: BleStatus = "disconnected"
+        self.wled_enabled: bool = wled_enabled
+        self.wled_host: Optional[str] = wled_host
+        self.wled_status: WledStatus = "disconnected"
+        self.wled_detail: str = f"WLED · {wled_host}" if (wled_enabled and wled_host) else "WLED Off"
         self.power: bool = True
         self.brightness: int = 100
         self.saturation_boost: float = 0.85
@@ -148,6 +161,10 @@ class AppState:
             "selected_device": dict(self.selected_device) if self.selected_device else None,
             "ble_status": self.ble_status,
             "ble_detail": self.ble_detail,
+            "wled_enabled": self.wled_enabled,
+            "wled_host": self.wled_host,
+            "wled_status": self.wled_status,
+            "wled_detail": self.wled_detail,
             "power": self.power,
             "brightness": self.brightness,
             "saturation_boost": self.saturation_boost,
@@ -221,13 +238,48 @@ def _set_secondary_rgb(rgb: list[int] | tuple[int, int, int]) -> tuple[int, int,
 
 
 async def _apply_rgb(rgb: list[int] | tuple[int, int, int], fade: bool = True) -> None:
-    """Update primary/active color state and dispatch BLE fade/set if in static mode."""
+    """Update primary/active color state and dispatch BLE/WLED fade/set if in static mode."""
     r, g, b = _set_primary_rgb(rgb)
     if state.power and state.light_motion == "static":
         if fade:
-            await ble_manager.fade_rgb(r, g, b, FADE_DURATION_MS)
+            await asyncio.gather(
+                ble_manager.fade_rgb(r, g, b, FADE_DURATION_MS),
+                wled_manager.fade_rgb(r, g, b, FADE_DURATION_MS),
+            )
         else:
-            await ble_manager.set_rgb(r, g, b)
+            await asyncio.gather(
+                ble_manager.set_rgb(r, g, b),
+                wled_manager.set_rgb(r, g, b),
+            )
+
+
+async def _on_wled_status(status: WledStatus, detail: str) -> None:
+    should_sync_on_connect = False
+    brightness = 100
+    rgb = (255, 255, 255)
+    async with state._lock:
+        prev_status = state.wled_status
+        state.wled_status = status
+        state.wled_detail = detail
+        if (
+            status == "connected"
+            and prev_status != "connected"
+            and state.auto_sync
+            and state.power
+        ):
+            should_sync_on_connect = True
+            brightness = state.brightness
+            rgb = (
+                int(state.active_rgb[0]),
+                int(state.active_rgb[1]),
+                int(state.active_rgb[2]),
+            )
+        state.broadcast()
+
+    if should_sync_on_connect:
+        await wled_manager.turn_on()
+        await wled_manager.set_brightness(brightness)
+        await wled_manager.set_rgb(rgb[0], rgb[1], rgb[2])
 
 
 async def _on_ble_status(status: BleStatus, detail: str) -> None:
@@ -361,6 +413,11 @@ ble_manager = BLEManager(
     device_name=state.selected_device["name"] if state.selected_device else None,
     enabled=state.ble_enabled,
 )
+wled_manager = WLEDManager(
+    on_status_change=_on_wled_status,
+    host=state.wled_host,
+    enabled=state.wled_enabled,
+)
 media_watcher = MediaWatcher(on_change=_on_track_change, poll_interval=1.0)
 
 
@@ -484,7 +541,7 @@ async def motion_loop() -> None:
                 not state.power
                 or not state.auto_sync
                 or state.track.get("player_state") != "playing"
-                or ble_manager.status != "connected"
+                or (ble_manager.status != "connected" and wled_manager.status != "connected")
             )
             if paused:
                 if not was_paused:
@@ -507,7 +564,10 @@ async def motion_loop() -> None:
                     last_sent_rgb = primary
                     state.active_rgb = [primary[0], primary[1], primary[2]]
                     state.active_hex = rgb_to_hex(primary)
-                    await ble_manager.fade_rgb(primary[0], primary[1], primary[2], FADE_DURATION_MS)
+                    await asyncio.gather(
+                        ble_manager.fade_rgb(primary[0], primary[1], primary[2], FADE_DURATION_MS),
+                        wled_manager.fade_rgb(primary[0], primary[1], primary[2], FADE_DURATION_MS),
+                    )
                 continue
 
             last_static_target = None
@@ -530,7 +590,10 @@ async def motion_loop() -> None:
                 last_sent_rgb = target
                 state.active_rgb = [target[0], target[1], target[2]]
                 state.active_hex = rgb_to_hex(target)
-                await ble_manager.set_rgb(target[0], target[1], target[2])
+                await asyncio.gather(
+                    ble_manager.set_rgb(target[0], target[1], target[2]),
+                    wled_manager.set_rgb(target[0], target[1], target[2]),
+                )
     except asyncio.CancelledError:
         beat_detector.stop()
         raise
@@ -538,8 +601,9 @@ async def motion_loop() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Manage BLE daemon, Now Playing watcher, and physical LED motion loop lifecycle."""
+    """Manage BLE daemon, WLED controller, Now Playing watcher, and LED motion loop lifecycle."""
     await ble_manager.start()
+    await wled_manager.start()
     await media_watcher.start()
     motion_task = asyncio.create_task(motion_loop(), name="led-motion-loop")
     try:
@@ -551,6 +615,8 @@ async def lifespan(_app: FastAPI):
         except asyncio.CancelledError:
             pass
         await media_watcher.stop()
+        await wled_manager.turn_off()
+        await wled_manager.stop()
         await ble_manager.shutdown_with_off()
 
 
@@ -619,6 +685,22 @@ async def post_ble_reconnect() -> dict[str, Any]:
     return state.snapshot()
 
 
+@app.post("/api/wled/config")
+async def post_wled_config(payload: WledConfigPayload) -> dict[str, Any]:
+    """Configure or disable the WLED / ESP32 Wi-Fi strip controller."""
+    async with state._lock:
+        host = payload.host.strip() if isinstance(payload.host, str) and payload.host.strip() else None
+        enabled = bool(payload.enabled and host)
+        state.wled_host = host
+        state.wled_enabled = enabled
+        save_wled_config(enabled, host)
+        await wled_manager.configure(enabled=enabled, host=host)
+        state.wled_status = wled_manager.status
+        state.wled_detail = wled_manager.detail
+        state.broadcast()
+        return state.snapshot()
+
+
 @app.post("/api/media/playback")
 @app.post("/api/spotify/playback")
 async def post_media_playback(payload: PlaybackPayload) -> dict[str, Any]:
@@ -670,19 +752,30 @@ async def post_control(payload: ControlPayload) -> dict[str, Any]:
         if payload.power is not None:
             state.power = payload.power
             if state.power:
-                await ble_manager.turn_on()
-                await ble_manager.fade_rgb(
-                    state.active_rgb[0],
-                    state.active_rgb[1],
-                    state.active_rgb[2],
-                    FADE_DURATION_MS,
+                await asyncio.gather(ble_manager.turn_on(), wled_manager.turn_on())
+                await asyncio.gather(
+                    ble_manager.fade_rgb(
+                        state.active_rgb[0],
+                        state.active_rgb[1],
+                        state.active_rgb[2],
+                        FADE_DURATION_MS,
+                    ),
+                    wled_manager.fade_rgb(
+                        state.active_rgb[0],
+                        state.active_rgb[1],
+                        state.active_rgb[2],
+                        FADE_DURATION_MS,
+                    ),
                 )
             else:
-                await ble_manager.turn_off()
+                await asyncio.gather(ble_manager.turn_off(), wled_manager.turn_off())
 
         if payload.brightness is not None:
             state.brightness = payload.brightness
-            await ble_manager.set_brightness(state.brightness)
+            await asyncio.gather(
+                ble_manager.set_brightness(state.brightness),
+                wled_manager.set_brightness(state.brightness),
+            )
 
         if payload.saturation_boost is not None:
             state.saturation_boost = payload.saturation_boost

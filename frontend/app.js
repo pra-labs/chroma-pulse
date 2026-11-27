@@ -42,6 +42,9 @@
     powerLabel: document.getElementById("power-label"),
     scanBleBtn: document.getElementById("scan-ble-btn"),
     bleDeviceSelect: document.getElementById("ble-device-select"),
+    wledHostInput: document.getElementById("wled-host-input"),
+    wledConnectBtn: document.getElementById("wled-connect-btn"),
+    wledStatusBadge: document.getElementById("wled-status-badge"),
     reconnectBtn: document.getElementById("reconnect-btn"),
     autoSyncBtn: document.getElementById("auto-sync-btn"),
     brightnessSlider: document.getElementById("brightness-slider"),
@@ -395,14 +398,37 @@
     }
   }
 
-  function renderBleStatus(status, detail, bleEnabled, selectedDevice) {
+  function renderBleStatus(status, detail, bleEnabled, selectedDevice, wledState) {
     const enabled = Boolean(bleEnabled && selectedDevice && selectedDevice.uuid);
     renderBleDeviceSelect(enabled, selectedDevice);
     if (els.reconnectBtn) {
       els.reconnectBtn.disabled = !enabled;
     }
 
+    const wledEnabled = Boolean(wledState && wledState.enabled && wledState.host);
+    if (els.wledHostInput && document.activeElement !== els.wledHostInput && wledState && wledState.host) {
+      els.wledHostInput.value = wledState.host;
+    }
+    if (els.wledStatusBadge) {
+      els.wledStatusBadge.textContent = wledEnabled
+        ? (wledState.status === "connected" ? "Connected" : wledState.status === "error" ? "Unreachable" : "Connecting")
+        : "Off";
+    }
+    if (els.wledConnectBtn) {
+      els.wledConnectBtn.textContent = wledEnabled ? "Disconnect" : "Connect";
+    }
+
     if (!enabled) {
+      if (wledEnabled && wledState.status === "connected") {
+        els.blePill.dataset.status = "connected";
+        els.bleText.textContent = wledState.detail || `WLED · ${wledState.host}`;
+        return;
+      }
+      if (wledEnabled && wledState.status === "error") {
+        els.blePill.dataset.status = "disconnected";
+        els.bleText.textContent = wledState.detail || `WLED Unreachable`;
+        return;
+      }
       els.blePill.dataset.status = "visualizer_only";
       els.bleText.textContent = "Visualizer Only";
       return;
@@ -736,6 +762,12 @@
       const lineEl = document.createElement("div");
       lineEl.className = synced ? "lyric-line" : "lyric-line is-unsynced";
       lineEl.dataset.index = String(idx);
+      if (synced && typeof meta.startMs === "number" && Number.isFinite(meta.startMs)) {
+        lineEl.dataset.timeMs = String(meta.startMs);
+        lineEl.title = `Jump to ${formatMs(meta.startMs)}`;
+        lineEl.setAttribute("role", "button");
+        lineEl.tabIndex = 0;
+      }
 
       const entry = {
         node: lineEl,
@@ -877,7 +909,12 @@
       applyOffsetReadout(state.lyric_offset_ms);
     }
 
-    renderBleStatus(state.ble_status, state.ble_detail, state.ble_enabled, state.selected_device);
+    renderBleStatus(state.ble_status, state.ble_detail, state.ble_enabled, state.selected_device, {
+      enabled: state.wled_enabled,
+      host: state.wled_host,
+      status: state.wled_status,
+      detail: state.wled_detail,
+    });
     renderAmbient(state.active_hex, state.active_rgb, state.power);
     renderTrack(state.track);
     renderPalette(state.palette, state.selected_swatch_index, state.secondary_swatch_index);
@@ -1293,6 +1330,47 @@
     els.nextTrackBtn.addEventListener("click", () => sendPlaybackAction("next", els.nextTrackBtn));
   }
 
+  async function seekToMs(timeMs) {
+    if (!Number.isFinite(timeMs) || timeMs < 0) return;
+    playbackClock.positionMs = timeMs;
+    playbackClock.updatedAt = performance.now();
+    try {
+      const res = await fetch("/api/media/playback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "seek", position_ms: Math.round(timeMs) }),
+      });
+      if (!res.ok) {
+        throw new Error(`Seek failed (${res.status})`);
+      }
+      const data = await res.json();
+      renderState(data && data.state ? data.state : data);
+    } catch (err) {
+      showError(err.message || "Failed to seek track.");
+    }
+  }
+
+  if (els.lyricsContainer) {
+    els.lyricsContainer.addEventListener("click", (e) => {
+      const lineEl = e.target.closest(".lyric-line[data-time-ms]");
+      if (!lineEl) return;
+      const timeMs = Number(lineEl.dataset.timeMs);
+      if (Number.isFinite(timeMs)) {
+        seekToMs(timeMs);
+      }
+    });
+    els.lyricsContainer.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      const lineEl = e.target.closest(".lyric-line[data-time-ms]");
+      if (!lineEl) return;
+      e.preventDefault();
+      const timeMs = Number(lineEl.dataset.timeMs);
+      if (Number.isFinite(timeMs)) {
+        seekToMs(timeMs);
+      }
+    });
+  }
+
   // ==========================================================================
   // Collapsible Hardware Dock & BLE Controls
   // ==========================================================================
@@ -1377,6 +1455,39 @@
         renderState(data && data.state ? data.state : data);
       } catch (err) {
         showError(err.message || "Failed to update BLE light device.");
+      }
+    });
+  }
+
+  if (els.wledConnectBtn && els.wledHostInput) {
+    els.wledConnectBtn.addEventListener("click", async () => {
+      const currentlyEnabled = Boolean(currentState && currentState.wled_enabled);
+      const host = els.wledHostInput.value.trim();
+      if (!currentlyEnabled && !host) {
+        showError("Enter a WLED hostname or IP address (e.g. wled.local or 192.168.1.50).");
+        els.wledHostInput.focus();
+        return;
+      }
+      els.wledConnectBtn.disabled = true;
+      try {
+        const res = await fetch("/api/wled/config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            enabled: !currentlyEnabled,
+            host: host || (currentState && currentState.wled_host) || null,
+          }),
+        });
+        if (!res.ok) {
+          throw new Error(`WLED update failed (${res.status})`);
+        }
+        const data = await res.json();
+        showError("");
+        renderState(data && data.state ? data.state : data);
+      } catch (err) {
+        showError(err.message || "Failed to configure WLED controller.");
+      } finally {
+        els.wledConnectBtn.disabled = false;
       }
     });
   }

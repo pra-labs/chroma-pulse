@@ -1218,6 +1218,35 @@ input:focus-visible,
   border-color: var(--border-strong);
 }
 
+.wled-device-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wled-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wled-host-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(15, 23, 42, 0.72);
+  color: var(--text-primary);
+  font-size: 0.76rem;
+  font-family: inherit;
+  outline: none;
+}
+
+.wled-host-input:focus-visible {
+  border-color: var(--border-strong);
+}
+
 .dock-row-reconnect {
   display: flex;
   justify-content: flex-end;
