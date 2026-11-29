@@ -1298,6 +1298,30 @@ input:focus-visible,
   border-color: var(--border-strong);
 }
 
+.sck-source-group,
+.hardware-effect-group,
+.ble-raw-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sck-permission-hint {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(251, 191, 36, 0.28);
+  background: rgba(251, 191, 36, 0.08);
+  color: rgba(253, 230, 138, 0.92);
+  font-size: 0.72rem;
+  line-height: 1.4;
+}
+
+.sck-permission-hint strong {
+  color: rgba(254, 243, 199, 0.98);
+  font-weight: 600;
+}
+
 .dock-row-reconnect {
   display: flex;
   justify-content: flex-end;

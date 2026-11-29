@@ -46,6 +46,16 @@
     wledHostInput: document.getElementById("wled-host-input"),
     wledConnectBtn: document.getElementById("wled-connect-btn"),
     wledStatusBadge: document.getElementById("wled-status-badge"),
+    sourceModeBtns: Array.from(document.querySelectorAll("[data-source-mode]")),
+    sckSourceSelect: document.getElementById("sck-source-select"),
+    sckRefreshBtn: document.getElementById("sck-refresh-btn"),
+    sckPermissionHint: document.getElementById("sck-permission-hint"),
+    effectModeSelect: document.getElementById("effect-mode-select"),
+    effectSpeedSlider: document.getElementById("effect-speed-slider"),
+    effectSpeedValue: document.getElementById("effect-speed-value"),
+    bleRawInput: document.getElementById("ble-raw-input"),
+    bleRawSend: document.getElementById("ble-raw-send"),
+    bleRawStatus: document.getElementById("ble-raw-status"),
     edgeGlowBtn: document.getElementById("edge-glow-btn"),
     edgeGlowStateLabel: document.getElementById("edge-glow-state-label"),
     edgeStyleBtns: Array.from(document.querySelectorAll("[data-edge-style]")),
@@ -959,6 +969,32 @@
       }
     }
 
+    if (typeof state.source_mode === "string") {
+      els.sourceModeBtns.forEach((btn) => {
+        const isMatch = btn.dataset.sourceMode === state.source_mode;
+        btn.classList.toggle("is-active", isMatch);
+        btn.setAttribute("aria-pressed", String(isMatch));
+      });
+    }
+
+    if (els.sckPermissionHint) {
+      const sckStatus = state.sck_status;
+      const needsPerm =
+        sckStatus === "permission_needed" ||
+        (sckStatus && typeof sckStatus === "object" && Boolean(sckStatus.permission_needed));
+      els.sckPermissionHint.hidden = !needsPerm;
+    }
+
+    if (typeof state.effect_mode === "string" && els.effectModeSelect) {
+      els.effectModeSelect.value = state.effect_mode;
+    }
+
+    if (typeof state.effect_speed === "number" && els.effectSpeedSlider && els.effectSpeedValue) {
+      const speedPct = Math.max(0, Math.min(100, Math.round(state.effect_speed)));
+      els.effectSpeedSlider.value = String(speedPct);
+      els.effectSpeedValue.textContent = `${speedPct}%`;
+    }
+
     renderBleStatus(state.ble_status, state.ble_detail, state.ble_enabled, state.selected_device, {
       enabled: state.wled_enabled,
       host: state.wled_host,
@@ -1750,6 +1786,118 @@
     els.customColorHex.textContent = hex;
     debouncedColor(hex);
   });
+
+  async function refreshSckSources() {
+    if (!els.sckRefreshBtn || !els.sckSourceSelect) return;
+    els.sckRefreshBtn.disabled = true;
+    try {
+      const res = await fetch("/api/sck/sources");
+      if (!res.ok) throw new Error(`SCK sources HTTP ${res.status}`);
+      const data = await res.json();
+      const sources = Array.isArray(data) ? data : (data.sources || []);
+      const prev = els.sckSourceSelect.value;
+      els.sckSourceSelect.innerHTML = '<option value="">Default Display</option>';
+      sources.forEach((src) => {
+        const opt = document.createElement("option");
+        opt.value = String(src.id ?? src.source_id ?? src.name ?? "");
+        opt.textContent = src.name || src.label || opt.value || "Display";
+        els.sckSourceSelect.appendChild(opt);
+      });
+      if (prev) els.sckSourceSelect.value = prev;
+      if (els.sckPermissionHint && data && typeof data.permission_needed === "boolean") {
+        els.sckPermissionHint.hidden = !data.permission_needed;
+      }
+      showError("");
+    } catch (err) {
+      showError(err.message || "Failed to refresh ScreenCaptureKit sources.");
+    } finally {
+      els.sckRefreshBtn.disabled = false;
+    }
+  }
+
+  async function postSckConfig(payload) {
+    try {
+      const res = await fetch("/api/sck/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error(`SCK config failed (${res.status})`);
+      const data = await res.json().catch(() => ({}));
+      if (els.sckPermissionHint && typeof data.permission_needed === "boolean") {
+        els.sckPermissionHint.hidden = !data.permission_needed;
+      }
+      showError("");
+    } catch (err) {
+      showError(err.message || "Failed to update ScreenCaptureKit config.");
+    }
+  }
+
+  els.sourceModeBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = btn.dataset.sourceMode;
+      els.sourceModeBtns.forEach((b) => {
+        const isMatch = b === btn;
+        b.classList.toggle("is-active", isMatch);
+        b.setAttribute("aria-pressed", String(isMatch));
+      });
+      postSckConfig({ source_mode: mode });
+    });
+  });
+
+  if (els.sckSourceSelect) {
+    els.sckSourceSelect.addEventListener("change", (e) => {
+      postSckConfig({ source_id: e.target.value });
+    });
+  }
+
+  if (els.sckRefreshBtn) {
+    els.sckRefreshBtn.addEventListener("click", refreshSckSources);
+  }
+
+  if (els.effectModeSelect) {
+    els.effectModeSelect.addEventListener("change", (e) => {
+      sendControl({ effect_mode: e.target.value });
+    });
+  }
+
+  const debouncedEffectSpeed = debounce((val) => {
+    sendControl({ effect_speed: val });
+  }, 120);
+
+  if (els.effectSpeedSlider) {
+    els.effectSpeedSlider.addEventListener("input", (e) => {
+      const val = Number(e.target.value);
+      if (els.effectSpeedValue) {
+        els.effectSpeedValue.textContent = `${val}%`;
+      }
+      debouncedEffectSpeed(val);
+    });
+  }
+
+  if (els.bleRawSend && els.bleRawInput) {
+    els.bleRawSend.addEventListener("click", async () => {
+      const hex = els.bleRawInput.value.trim();
+      if (!hex) return;
+      els.bleRawSend.disabled = true;
+      if (els.bleRawStatus) els.bleRawStatus.textContent = "Sending...";
+      try {
+        const res = await fetch("/api/ble/raw", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ hex }),
+        });
+        if (!res.ok) throw new Error(`BLE raw failed (${res.status})`);
+        if (els.bleRawStatus) els.bleRawStatus.textContent = `Sent: ${hex}`;
+        showError("");
+      } catch (err) {
+        if (els.bleRawStatus) els.bleRawStatus.textContent = "Error";
+        showError(err.message || "Failed to send raw BLE hex.");
+      } finally {
+        els.bleRawSend.disabled = false;
+      }
+    });
+  }
 
   // ==========================================================================
   // Initial Preferences, Status Fetch & SSE Stream

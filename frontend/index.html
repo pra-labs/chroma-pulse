@@ -483,6 +483,76 @@
                   </div>
                 </div>
 
+                <div class="control-group sck-source-group">
+                  <div class="control-label-row">
+                    <span class="control-label" id="source-mode-label">Source Mode</span>
+                    <button id="sck-refresh-btn" type="button" class="scan-ble-btn">
+                      Refresh Sources
+                    </button>
+                  </div>
+                  <div class="pill-group segmented-control" role="group" aria-labelledby="source-mode-label">
+                    <button type="button" class="pill-btn is-active" data-source-mode="now_playing" aria-pressed="true">
+                      Now Playing
+                    </button>
+                    <button type="button" class="pill-btn" data-source-mode="sck_live" aria-pressed="false">
+                      ScreenCaptureKit Live
+                    </button>
+                  </div>
+                  <select id="sck-source-select" class="ble-device-select" aria-label="Select ScreenCaptureKit source">
+                    <option value="">Default Display</option>
+                  </select>
+                  <p id="sck-permission-hint" class="sck-permission-hint" hidden>
+                    Grant screen recording access in <strong>System Settings &gt; Privacy &amp; Security &gt; Screen &amp; System Audio Recording</strong>.
+                  </p>
+                </div>
+
+                <div class="control-group hardware-effect-group">
+                  <div class="control-label-row">
+                    <label class="control-label" for="effect-mode-select">Hardware Effect (MELK-OA10)</label>
+                  </div>
+                  <select id="effect-mode-select" class="ble-device-select" aria-label="Select MELK-OA10 hardware effect">
+                    <option value="solid">Solid</option>
+                    <option value="jump_3">Jump 3</option>
+                    <option value="jump_7">Jump 7</option>
+                    <option value="fade_3">Breath / Fade 3</option>
+                    <option value="fade_7">Fade 7</option>
+                    <option value="strobe">Flash / Strobe</option>
+                    <option value="rainbow">Rainbow / Auto</option>
+                  </select>
+                  <div class="control-label-row">
+                    <label class="control-label" for="effect-speed-slider">Effect Speed</label>
+                    <span id="effect-speed-value" class="control-value mono">50%</span>
+                  </div>
+                  <input
+                    id="effect-speed-slider"
+                    class="range-slider"
+                    type="range"
+                    min="0"
+                    max="100"
+                    step="1"
+                    value="50"
+                  />
+                </div>
+
+                <div class="control-group ble-raw-group">
+                  <div class="control-label-row">
+                    <label class="control-label" for="ble-raw-input">Raw Hex Probe</label>
+                    <span id="ble-raw-status" class="control-value mono">Idle</span>
+                  </div>
+                  <div class="wled-input-row">
+                    <input
+                      id="ble-raw-input"
+                      class="wled-host-input mono"
+                      type="text"
+                      placeholder="7E 00 03 87 50 00 00 00 EF"
+                      aria-label="Raw BLE hex payload"
+                    />
+                    <button id="ble-raw-send" type="button" class="scan-ble-btn">
+                      Send
+                    </button>
+                  </div>
+                </div>
+
                 <div class="dock-row-reconnect">
                   <button id="reconnect-btn" type="button">
                     Reconnect Now

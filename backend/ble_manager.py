@@ -352,3 +352,29 @@ class BLEManager:
         cr, cg, cb = (max(0, min(255, int(c))) for c in (r, g, b))
         dur = max(0, int(duration_ms))
         return await self.send_command(f"FADE {cr} {cg} {cb} {dur}")
+
+    async def set_effect(self, mode: int, speed: int = 0x50) -> bool:
+        """Send EFFECT <mode_hex> <speed_hex> command to the LED strip."""
+        cmode = max(0, min(255, int(mode)))
+        cspeed = max(0, min(255, int(speed)))
+        return await self.send_command(f"EFFECT {cmode:02X} {cspeed:02X}")
+
+    async def set_speed(self, speed: int) -> bool:
+        """Send SPEED <speed_hex> command to the LED strip."""
+        cspeed = max(0, min(255, int(speed)))
+        return await self.send_command(f"SPEED {cspeed:02X}")
+
+    async def send_raw_hex(self, hex_str: str) -> bool:
+        """Validate 1-20 hex bytes and send RAW <hex_bytes> command."""
+        cleaned = hex_str.replace("0x", "").replace("0X", "")
+        cleaned = "".join(cleaned.split())
+        if not cleaned or len(cleaned) % 2 != 0:
+            return False
+        num_bytes = len(cleaned) // 2
+        if num_bytes < 1 or num_bytes > 20:
+            return False
+        try:
+            bytes.fromhex(cleaned)
+        except ValueError:
+            return False
+        return await self.send_command(f"RAW {cleaned.upper()}")

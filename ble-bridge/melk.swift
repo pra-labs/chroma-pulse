@@ -334,6 +334,37 @@ class DaemonController: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
         return true
     }
 
+    private func parseHexByte(_ token: String) -> UInt8? {
+        var cleaned = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.lowercased().hasPrefix("0x") {
+            cleaned = String(cleaned.dropFirst(2))
+        }
+        guard !cleaned.isEmpty, let value = Int(cleaned, radix: 16) else {
+            return nil
+        }
+        return UInt8(max(0, min(255, value)))
+    }
+
+    private func parseHexBytes(_ hexString: String) -> [UInt8]? {
+        let cleaned = hexString.replacingOccurrences(of: "0x", with: "", options: .caseInsensitive)
+            .filter { !$0.isWhitespace }
+        guard !cleaned.isEmpty, cleaned.count % 2 == 0 else {
+            return nil
+        }
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(cleaned.count / 2)
+        var idx = cleaned.startIndex
+        while idx < cleaned.endIndex {
+            let nextIdx = cleaned.index(idx, offsetBy: 2)
+            guard let byte = UInt8(cleaned[idx..<nextIdx], radix: 16) else {
+                return nil
+            }
+            bytes.append(byte)
+            idx = nextIdx
+        }
+        return bytes
+    }
+
     private func handleCommand(_ line: String) {
         let parts = line.split(whereSeparator: { $0.isWhitespace }).map(String.init)
         guard let cmd = parts.first?.uppercased() else {
@@ -438,6 +469,47 @@ class DaemonController: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
             self.fadeTimer = timer
             timer.resume()
             emit("OK")
+
+        case "EFFECT":
+            guard parts.count == 3,
+                  let modeVal = parseHexByte(parts[1]),
+                  let speedVal = parseHexByte(parts[2]) else {
+                emit("ERR usage: EFFECT <mode_hex> <speed_hex>")
+                return
+            }
+            cancelFade()
+            let payload: [UInt8] = [0x7E, 0x00, 0x03, modeVal, speedVal, 0x00, 0x00, 0x00, 0xEF]
+            if writeBytes(payload) {
+                emit("OK")
+            } else {
+                emit("ERR not connected")
+            }
+
+        case "SPEED":
+            guard parts.count == 2,
+                  let speedVal = parseHexByte(parts[1]) else {
+                emit("ERR usage: SPEED <speed_hex>")
+                return
+            }
+            let payload: [UInt8] = [0x7E, 0x00, 0x02, speedVal, 0x00, 0x00, 0x00, 0x00, 0xEF]
+            if writeBytes(payload) {
+                emit("OK")
+            } else {
+                emit("ERR not connected")
+            }
+
+        case "RAW":
+            let rawTokens = parts.dropFirst().joined()
+            guard let bytes = parseHexBytes(rawTokens), (1...20).contains(bytes.count) else {
+                emit("ERR usage: RAW <1-20 hex bytes>")
+                return
+            }
+            cancelFade()
+            if writeBytes(bytes) {
+                emit("OK")
+            } else {
+                emit("ERR not connected")
+            }
 
         case "RECONNECT":
             if visualizerOnly {

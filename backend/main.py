@@ -20,6 +20,7 @@ from backend.ble_manager import BLEManager, BleStatus, load_ble_config, save_ble
 from backend.color_engine import ColorEngine, DEFAULT_PALETTE, format_swatch, rgb_to_hex
 from backend.lyrics_engine import LyricsEngine
 from backend.media_watcher import MediaWatcher, TrackInfo, control_media, make_track_hash, poll_media
+from backend.sck_manager import SCKManager, list_sck_sources
 from backend.wled_manager import WLEDManager, WledStatus, load_wled_config, save_wled_config
 
 logging.basicConfig(
@@ -57,6 +58,23 @@ class ControlPayload(BaseModel):
     lyric_offset_ms: Optional[int] = None
     lyric_offset_delta_ms: Optional[int] = None
     lyric_style: Optional[str] = None
+    effect_mode: Optional[int] = Field(default=None, ge=0, le=255)
+    effect_speed: Optional[int] = Field(default=None, ge=0, le=255)
+
+
+class RawHexPayload(BaseModel):
+    """JSON payload accepted by POST /api/ble/raw."""
+
+    hex: str
+
+
+class SCKConfigPayload(BaseModel):
+    """JSON payload accepted by POST /api/sck/config."""
+
+    source_mode: Optional[Literal["media", "sck_live"]] = None
+    target_type: Optional[str] = None
+    target_id: Optional[Union[str, int]] = None
+    fps: Optional[int] = Field(default=None, ge=1, le=60)
 
 
 class PlaybackPayload(BaseModel):
@@ -187,6 +205,8 @@ class AppState:
         self.secondary_swatch_index: Optional[int] = 1
         self.light_motion: str = "static"
         self.drift_speed_ms: int = 6000
+        self.source_mode: str = "media"
+        self.sck_status: dict[str, Any] = {"running": False, "target": None, "fps": 15}
         self.ble_detail: str = (
             f"{selected_device['name']} · Scanning…"
             if (ble_enabled and selected_device)
@@ -224,6 +244,8 @@ class AppState:
             },
             "lyric_offset_ms": self.lyric_offset_ms,
             "lyric_style": self.lyric_style,
+            "source_mode": self.source_mode,
+            "sck_status": dict(self.sck_status),
             "zen_mode": self.zen_mode,
             "minimal_mode": self.minimal_mode,
             "edge_light": {
@@ -1060,6 +1082,66 @@ async def post_control(payload: ControlPayload) -> dict[str, Any]:
                 )
             state.lyric_style = payload.lyric_style
 
+        if payload.effect_mode is not None:
+            speed = payload.effect_speed if payload.effect_speed is not None else 0x50
+            await ble_manager.set_effect(payload.effect_mode, speed)
+        elif payload.effect_speed is not None:
+            await ble_manager.set_speed(payload.effect_speed)
+
+        state.broadcast()
+        return state.snapshot()
+
+
+async def _on_sck_frame(rgb: tuple[int, int, int]) -> None:
+    """Drive BLE light when source_mode is sck_live."""
+    if state.source_mode != "sck_live" or not state.power:
+        return
+    r, g, b = rgb
+    state.active_rgb = [r, g, b]
+    state.active_hex = rgb_to_hex(rgb)
+    await ble_manager.fade_rgb(r, g, b, duration_ms=120)
+    state.broadcast()
+
+
+sck_manager = SCKManager(on_frame=_on_sck_frame)
+
+
+@app.post("/api/ble/raw")
+async def post_ble_raw(payload: RawHexPayload) -> dict[str, Any]:
+    """Send raw hex bytes (1-20 bytes) to the BLE light characteristic FFF3."""
+    ok = await ble_manager.send_raw_hex(payload.hex)
+    if not ok:
+        raise HTTPException(status_code=400, detail="Invalid hex payload or BLE not connected")
+    return {"ok": True}
+
+
+@app.get("/api/sck/sources")
+async def get_sck_sources() -> dict[str, Any]:
+    """List available ScreenCaptureKit windows/displays."""
+    sources = await list_sck_sources()
+    return {"sources": sources}
+
+
+@app.post("/api/sck/config")
+async def post_sck_config(payload: SCKConfigPayload) -> dict[str, Any]:
+    """Configure ScreenCaptureKit live color capture and source_mode."""
+    async with state._lock:
+        if payload.source_mode is not None:
+            state.source_mode = payload.source_mode
+        if state.source_mode == "sck_live":
+            await sck_manager.start(
+                target_type=payload.target_type,
+                target_id=payload.target_id,
+                fps=payload.fps,
+            )
+            state.sck_status = {
+                "running": True,
+                "target": payload.target_id,
+                "fps": payload.fps or 15,
+            }
+        else:
+            await sck_manager.stop()
+            state.sck_status = {"running": False, "target": None, "fps": 15}
         state.broadcast()
         return state.snapshot()
 

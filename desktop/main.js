@@ -157,6 +157,9 @@ async function ensureBackendRunning() {
     NOWPLAYING_BIN_PATH: app.isPackaged
       ? path.join(process.resourcesPath, "nowplaying")
       : path.join(os.homedir(), ".local", "bin", "nowplaying"),
+    SCK_BIN_PATH: app.isPackaged
+      ? path.join(process.resourcesPath, "sck_sampler")
+      : path.join(os.homedir(), ".local", "bin", "sck_sampler"),
   };
   if (app.isPackaged) {
     env.CHROMA_CACHE_DIR = path.join(app.getPath("userData"), "chroma-cache");

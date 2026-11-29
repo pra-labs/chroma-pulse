@@ -50,6 +50,10 @@
       {
         "from": "../ble-bridge/nowplaying",
         "to": "nowplaying"
+      },
+      {
+        "from": "../ble-bridge/sck_sampler",
+        "to": "sck_sampler"
       }
     ],
     "directories": {
