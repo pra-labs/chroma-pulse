@@ -20,7 +20,7 @@ from backend.ble_manager import BLEManager, BleStatus, load_ble_config, save_ble
 from backend.color_engine import ColorEngine, DEFAULT_PALETTE, format_swatch, rgb_to_hex
 from backend.lyrics_engine import LyricsEngine
 from backend.media_watcher import MediaWatcher, TrackInfo, control_media, make_track_hash, poll_media
-from backend.sck_manager import SCKManager, list_sck_sources
+from backend.sck_manager import SCKManager, list_sources as list_sck_sources
 from backend.wled_manager import WLEDManager, WledStatus, load_wled_config, save_wled_config
 
 logging.basicConfig(
