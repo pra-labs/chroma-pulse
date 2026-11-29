@@ -1130,9 +1130,9 @@ async def post_sck_config(payload: SCKConfigPayload) -> dict[str, Any]:
             state.source_mode = payload.source_mode
         if state.source_mode == "sck_live":
             await sck_manager.start(
-                target_type=payload.target_type,
-                target_id=payload.target_id,
-                fps=payload.fps,
+                mode="both",
+                source_type=payload.target_type or "display",
+                source_id=payload.target_id,
             )
             state.sck_status = {
                 "running": True,
