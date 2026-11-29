@@ -357,6 +357,52 @@ func isMediaURL(_ url: String) -> Bool {
     return mediaURLPatterns.contains { lower.contains($0) }
 }
 
+func fetchOpenGraphImage(from urlString: String) -> String? {
+    guard let url = URL(string: urlString),
+          let scheme = url.scheme?.lowercased(),
+          scheme == "http" || scheme == "https" else {
+        return nil
+    }
+    let config = URLSessionConfiguration.ephemeral
+    config.timeoutIntervalForRequest = 1.0
+    config.timeoutIntervalForResource = 1.5
+    let session = URLSession(configuration: config)
+    var request = URLRequest(url: url)
+    request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36", forHTTPHeaderField: "User-Agent")
+
+    let sem = DispatchSemaphore(value: 0)
+    var foundURL: String? = nil
+
+    session.dataTask(with: request) { data, _, _ in
+        defer { sem.signal() }
+        guard let data = data, !data.isEmpty else { return }
+        let slice = data.prefix(65536)
+        guard let html = String(data: slice, encoding: .utf8) ?? String(data: slice, encoding: .isoLatin1) else { return }
+
+        let patterns = [
+            #"<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']"#,
+            #"<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']"#,
+            #"<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']"#,
+            #"<meta[^>]+content=["']([^"']+)["'][^>]+name=["']twitter:image["']"#
+        ]
+        for pattern in patterns {
+            if let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
+               let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
+               match.numberOfRanges >= 2,
+               let range = Range(match.range(at: 1), in: html) {
+                let candidate = String(html[range]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if candidate.hasPrefix("http://") || candidate.hasPrefix("https://") {
+                    foundURL = candidate
+                    break
+                }
+            }
+        }
+    }.resume()
+
+    _ = sem.wait(timeout: .now() + 1.5)
+    return foundURL
+}
+
 func queryBrowserAppleScript() -> NowPlayingOutput? {
     let runningBundleIDs = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleIdentifier })
     let browsers: [(bundleID: String, appName: String, isSafari: Bool)] = [
@@ -441,7 +487,7 @@ func queryBrowserAppleScript() -> NowPlayingOutput? {
             let parsed = parseBrowserMediaTitle(rawTitle)
             guard !parsed.title.isEmpty else { continue }
             let ytID = extractYouTubeVideoID(from: urlStr)
-            let artURL = ytID.map { "https://i.ytimg.com/vi/\($0)/hqdefault.jpg" }
+            let artURL = ytID.map { "https://i.ytimg.com/vi/\($0)/hqdefault.jpg" } ?? fetchOpenGraphImage(from: urlStr)
             let nowMs = Int64(Date().timeIntervalSince1970 * 1000.0)
             return NowPlayingOutput(
                 app_name: browser.appName,
