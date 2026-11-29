@@ -221,6 +221,56 @@ async function main() {
       break;
     }
 
+    case "sck-sources": {
+      const data = await apiFetch("/api/sck/sources");
+      printOutput(data, asJson);
+      break;
+    }
+
+    case "sck-mode": {
+      const payload = {};
+      if (typeof flags.mode === "string") payload.source_mode = flags.mode;
+      if (typeof flags.type === "string") payload.target_type = flags.type;
+      if (flags.id !== undefined) payload.target_id = Number(flags.id);
+      if (flags.fps !== undefined) payload.fps = Number(flags.fps);
+      const snap = await apiFetch("/api/sck/config", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      printOutput(formatStatus(snap), asJson);
+      break;
+    }
+
+    case "set-effect": {
+      const payload = {};
+      if (flags.mode !== undefined) {
+        const m = String(flags.mode);
+        payload.effect_mode = m.startsWith("0x") ? parseInt(m, 16) : Number(m);
+      }
+      if (flags.speed !== undefined) {
+        const s = String(flags.speed);
+        payload.effect_speed = s.startsWith("0x") ? parseInt(s, 16) : Number(s);
+      }
+      const snap = await apiFetch("/api/control", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      printOutput(formatStatus(snap), asJson);
+      break;
+    }
+
+    case "ble-raw": {
+      if (typeof flags.hex !== "string" || !flags.hex.trim()) {
+        throw new Error("--hex is required for ble-raw");
+      }
+      const res = await apiFetch("/api/ble/raw", {
+        method: "POST",
+        body: JSON.stringify({ hex: flags.hex }),
+      });
+      printOutput(res, asJson);
+      break;
+    }
+
     default: {
       console.log(`Usage: npm run cli -- <command> [options] [--json]
 
@@ -231,7 +281,11 @@ Commands:
   poll-now [--json]
   set-ui [--mode kinetic|codestyle|constellation|messages] [--zen true|false] [--minimal true|false] [--json]
   set-edge [--enabled true|false] [--size <8-80>] [--opacity <10-100>] [--style all|top|reactive] [--json]
-  test-light --hex <color> [--brightness <0-100>] [--json]`);
+  test-light --hex <color> [--brightness <0-100>] [--json]
+  sck-sources [--json]
+  sck-mode --mode <now_playing|sck_live> [--type display|window] [--id <id>] [--json]
+  set-effect [--mode <int|0xHex>] [--speed <0-255>] [--json]
+  ble-raw --hex "<bytes>" [--json]`);
       break;
     }
   }
