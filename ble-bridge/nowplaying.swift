@@ -598,11 +598,54 @@ if args.count >= 2 && args[1] != "get" {
     exit(ok ? 0 : 1)
 }
 
-let output = bridge.fetchNowPlaying() ?? fetchWithAppleScriptFallback()
-let encoder = JSONEncoder()
-encoder.outputFormatting = [.withoutEscapingSlashes]
-if let data = try? encoder.encode(output), let json = String(data: data, encoding: .utf8) {
-    print(json)
+func fetchViaPerlMediaRemoteShim() -> String? {
+    let exeDir = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+    let dylibPath = exeDir.appendingPathComponent("libmediaremote_shim.dylib").path
+    guard FileManager.default.fileExists(atPath: dylibPath) else { return nil }
+
+    let perlCode = """
+    use DynaLoader;
+    my $lib = DynaLoader::dl_load_file($ARGV[0]) or exit 1;
+    my $sym = DynaLoader::dl_find_symbol($lib, "mr_print_now_playing") or exit 1;
+    DynaLoader::dl_install_xsub("main::mr_print", $sym);
+    mr_print();
+    """
+
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+    proc.arguments = ["-e", perlCode, dylibPath]
+    let pipe = Pipe()
+    proc.standardOutput = pipe
+    proc.standardError = FileHandle.nullDevice
+
+    do {
+        try proc.run()
+        proc.waitUntilExit()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        let out = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return out.hasPrefix("{") ? out : nil
+    } catch {
+        return nil
+    }
+}
+
+if let mrOut = bridge.fetchNowPlaying() {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.withoutEscapingSlashes]
+    if let data = try? encoder.encode(mrOut), let json = String(data: data, encoding: .utf8) {
+        print(json)
+    } else {
+        print("{\"player_state\":\"stopped\",\"duration_ms\":0,\"position_ms\":0,\"updated_at\":0}")
+    }
+} else if let perlJson = fetchViaPerlMediaRemoteShim() {
+    print(perlJson)
 } else {
-    print("{\"player_state\":\"stopped\",\"duration_ms\":0,\"position_ms\":0,\"updated_at\":0}")
+    let output = fetchWithAppleScriptFallback()
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.withoutEscapingSlashes]
+    if let data = try? encoder.encode(output), let json = String(data: data, encoding: .utf8) {
+        print(json)
+    } else {
+        print("{\"player_state\":\"stopped\",\"duration_ms\":0,\"position_ms\":0,\"updated_at\":0}")
+    }
 }
