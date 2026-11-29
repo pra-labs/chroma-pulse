@@ -309,7 +309,12 @@ func parseBrowserMediaTitle(_ rawTitle: String) -> (title: String, artist: Strin
     if let range = s.range(of: #"^\(\d+\)\s*"#, options: .regularExpression) {
         s.removeSubrange(range)
     }
-    for suffix in [" - YouTube Music", " - YouTube", " | SoundCloud", " - SoundCloud", " • Spotify"] {
+    for suffix in [
+        " - YouTube Music", " - YouTube", " | SoundCloud", " - SoundCloud", " • Spotify",
+        " - Twitch", " | Netflix", " - Netflix", " - Vimeo", " | Bandcamp",
+        " - Tidal", " - Deezer", " - Crunchyroll", " - Kick", " - Mixcloud",
+        " | Prime Video", " - Disney+", " - Hulu", " - Plex", " - Jellyfin"
+    ] {
         if s.hasSuffix(suffix) {
             s = String(s.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
             break
@@ -333,15 +338,23 @@ func parseBrowserMediaTitle(_ rawTitle: String) -> (title: String, artist: Strin
     return (s, nil)
 }
 
+private let mediaURLPatterns: [String] = [
+    "youtube.com/watch", "youtube.com/shorts/", "music.youtube.com", "youtu.be/",
+    "open.spotify.com/", "soundcloud.com/", "music.apple.com/",
+    "twitch.tv/", "netflix.com/watch", "disneyplus.com/", "primevideo.com/",
+    "hulu.com/watch", "max.com/", "hbomax.com/", "vimeo.com/",
+    "bandcamp.com/", "mixcloud.com/", "tidal.com/", "listen.tidal.com/",
+    "deezer.com/", "play.qobuz.com/", "pandora.com/", "crunchyroll.com/watch",
+    "bilibili.com/video", "kick.com/", "rumble.com/", "dailymotion.com/video",
+    "play.pocketcasts.com/", "overcast.fm/", "audible.com/webplayer",
+    "bbc.co.uk/sounds", "jiosaavn.com/", "gaana.com/", "wynk.in/",
+    "hotstar.com/", "sonyliv.com/", "zee5.com/",
+    "app.plex.tv/", ":32400/web", ":8096/web"
+]
+
 func isMediaURL(_ url: String) -> Bool {
     let lower = url.lowercased()
-    return lower.contains("youtube.com/watch")
-        || lower.contains("youtube.com/shorts/")
-        || lower.contains("music.youtube.com")
-        || lower.contains("youtu.be/")
-        || lower.contains("open.spotify.com/")
-        || lower.contains("soundcloud.com/")
-        || lower.contains("music.apple.com/")
+    return mediaURLPatterns.contains { lower.contains($0) }
 }
 
 func queryBrowserAppleScript() -> NowPlayingOutput? {
@@ -390,37 +403,36 @@ func queryBrowserAppleScript() -> NowPlayingOutput? {
             if browser.isSafari {
                 allTabsSource = """
                 tell application "\(browser.appName)"
+                    set out to ""
                     repeat with w in windows
                         repeat with t in tabs of w
-                            set u to (URL of t as string)
-                            if u contains "youtube.com/watch" or u contains "youtube.com/shorts/" or u contains "music.youtube.com" or u contains "open.spotify.com" or u contains "soundcloud.com" or u contains "music.apple.com" then
-                                return (name of t as string) & "\(fieldSep)" & u
-                            end if
+                            set out to out & (name of t as string) & "\(fieldSep)" & (URL of t as string) & linefeed
                         end repeat
                     end repeat
-                    return ""
+                    return out
                 end tell
                 """
             } else {
                 allTabsSource = """
                 tell application "\(browser.appName)"
+                    set out to ""
                     repeat with w in windows
                         repeat with t in tabs of w
-                            set u to (URL of t as string)
-                            if u contains "youtube.com/watch" or u contains "youtube.com/shorts/" or u contains "music.youtube.com" or u contains "open.spotify.com" or u contains "soundcloud.com" or u contains "music.apple.com" then
-                                return (title of t as string) & "\(fieldSep)" & u
-                            end if
+                            set out to out & (title of t as string) & "\(fieldSep)" & (URL of t as string) & linefeed
                         end repeat
                     end repeat
-                    return ""
+                    return out
                 end tell
                 """
             }
             if let raw = runAppleScript(allTabsSource), !raw.isEmpty {
-                let parts = raw.components(separatedBy: fieldSep)
-                if parts.count >= 2 {
-                    candidateTitle = parts[0]
-                    candidateURL = parts[1]
+                for line in raw.components(separatedBy: .newlines) where !line.isEmpty {
+                    let parts = line.components(separatedBy: fieldSep)
+                    if parts.count >= 2, isMediaURL(parts[1]) {
+                        candidateTitle = parts[0]
+                        candidateURL = parts[1]
+                        break
+                    }
                 }
             }
         }
