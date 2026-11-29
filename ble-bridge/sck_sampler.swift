@@ -314,8 +314,25 @@ struct SCKSampler {
     static func main() async {
         let cfg = parseArgs()
 
-        signal(SIGINT) { _ in exit(0) }
-        signal(SIGTERM) { _ in exit(0) }
+        signal(SIGINT, SIG_IGN)
+        signal(SIGTERM, SIG_IGN)
+
+        let shutdownHandler: () -> Void = {
+            Task {
+                if let stream = activeStream {
+                    try? await stream.stopCapture()
+                }
+                exit(0)
+            }
+        }
+
+        let sigintSource = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+        sigintSource.setEventHandler(handler: shutdownHandler)
+        sigintSource.resume()
+
+        let sigtermSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        sigtermSource.setEventHandler(handler: shutdownHandler)
+        sigtermSource.resume()
 
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -362,17 +379,19 @@ struct SCKSampler {
             }
 
             let streamConfig = SCStreamConfiguration()
+            streamConfig.showsCursor = false
+
             if cfg.mode == .video || cfg.mode == .both {
                 streamConfig.width = 64
                 streamConfig.height = 36
                 streamConfig.pixelFormat = kCVPixelFormatType_32BGRA
-                streamConfig.minimumFrameInterval = CMTime(value: 1, timescale: 12)
-                streamConfig.showsCursor = false
+                streamConfig.minimumFrameInterval = CMTime(value: 1, timescale: 10)
                 streamConfig.queueDepth = 3
             } else {
                 streamConfig.width = 2
                 streamConfig.height = 2
-                streamConfig.minimumFrameInterval = CMTime(value: 1, timescale: 1)
+                streamConfig.minimumFrameInterval = CMTime(value: 10, timescale: 1)
+                streamConfig.queueDepth = 1
             }
 
             if cfg.mode == .audio || cfg.mode == .both {

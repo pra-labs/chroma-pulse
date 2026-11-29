@@ -406,6 +406,7 @@ async def _on_track_change(info: TrackInfo, force_simulated: bool = False) -> No
                 state.secondary_swatch_index = 1
                 _set_primary_rgb(DEFAULT_PALETTE[0])
                 _set_secondary_rgb(DEFAULT_PALETTE[1])
+                await _sync_sck_lifecycle()
                 state.broadcast()
                 return
         else:
@@ -424,6 +425,7 @@ async def _on_track_change(info: TrackInfo, force_simulated: bool = False) -> No
         ):
             track_dict["artwork_url"] = f"/api/artwork/{info.id}"
         state.track = track_dict
+        await _sync_sck_lifecycle()
 
         lyrics_task: Optional[asyncio.Task[dict[str, Any]]] = None
         if identity_changed or artwork_changed:
@@ -1093,8 +1095,12 @@ async def post_control(payload: ControlPayload) -> dict[str, Any]:
 
 
 async def _on_sck_frame(rgb: tuple[int, int, int]) -> None:
-    """Drive BLE light when source_mode is sck_live."""
-    if state.source_mode != "sck_live" or not state.power:
+    """Drive BLE light when source_mode is sck_live and media is playing."""
+    if (
+        state.source_mode != "sck_live"
+        or not state.power
+        or state.track.get("player_state") != "playing"
+    ):
         return
     r, g, b = rgb
     state.active_rgb = [r, g, b]
@@ -1104,6 +1110,39 @@ async def _on_sck_frame(rgb: tuple[int, int, int]) -> None:
 
 
 sck_manager = SCKManager(on_frame=_on_sck_frame)
+
+
+async def _sync_sck_lifecycle() -> None:
+    """Start sck_manager only when source_mode == 'sck_live' and player_state == 'playing'."""
+    should_run = (
+        state.source_mode == "sck_live"
+        and state.track.get("player_state") == "playing"
+    )
+    target_type = state.sck_status.get("target_type") or "display"
+    target_id = state.sck_status.get("target")
+    fps = state.sck_status.get("fps") or 15
+
+    if should_run:
+        if not state.sck_status.get("running"):
+            await sck_manager.start(
+                mode="both",
+                source_type=target_type,
+                source_id=target_id,
+            )
+            state.sck_status = {
+                "running": True,
+                "target": target_id,
+                "target_type": target_type,
+                "fps": fps,
+            }
+    elif state.sck_status.get("running"):
+        await sck_manager.stop()
+        state.sck_status = {
+            "running": False,
+            "target": target_id,
+            "target_type": target_type,
+            "fps": fps,
+        }
 
 
 @app.post("/api/ble/raw")
@@ -1128,20 +1167,14 @@ async def post_sck_config(payload: SCKConfigPayload) -> dict[str, Any]:
     async with state._lock:
         if payload.source_mode is not None:
             state.source_mode = payload.source_mode
-        if state.source_mode == "sck_live":
-            await sck_manager.start(
-                mode="both",
-                source_type=payload.target_type or "display",
-                source_id=payload.target_id,
-            )
+        if payload.target_id is not None or payload.target_type is not None or payload.fps is not None:
             state.sck_status = {
-                "running": True,
-                "target": payload.target_id,
-                "fps": payload.fps or 15,
+                "running": bool(state.sck_status.get("running")),
+                "target": payload.target_id if payload.target_id is not None else state.sck_status.get("target"),
+                "target_type": payload.target_type or state.sck_status.get("target_type") or "display",
+                "fps": payload.fps or state.sck_status.get("fps") or 15,
             }
-        else:
-            await sck_manager.stop()
-            state.sck_status = {"running": False, "target": None, "fps": 15}
+        await _sync_sck_lifecycle()
         state.broadcast()
         return state.snapshot()
 
