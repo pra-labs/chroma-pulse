@@ -2080,3 +2080,63 @@ input[type="color"].native-color-input::-webkit-color-swatch {
     animation: none;
   }
 }
+
+/* ==========================================================================
+   Hardware Effect Explorer & Favorites (MELK-OA10 42)
+   ========================================================================== */
+.effect-stepper-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.effect-index {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.effect-save-row {
+  margin-top: 8px;
+}
+
+.effect-favorites-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.effect-fav-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+
+.effect-fav-pill:hover {
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.effect-fav-del {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.effect-fav-del:hover {
+  color: #ff6b6b;
+}

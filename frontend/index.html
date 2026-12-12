@@ -534,6 +534,36 @@
                   />
                 </div>
 
+                <div class="control-group ble-effects-group">
+                  <div class="control-label-row">
+                    <span class="control-label">Hardware Effects (0x00–0xD4)</span>
+                    <span id="ble-effect-badge" class="control-value mono">0x87</span>
+                  </div>
+                  <div class="effect-stepper-row">
+                    <button id="ble-effect-prev" type="button" class="scan-ble-btn" aria-label="Previous hardware effect">
+                      Prev (-1)
+                    </button>
+                    <span id="ble-effect-index" class="effect-index mono">136 / 213</span>
+                    <button id="ble-effect-next" type="button" class="scan-ble-btn" aria-label="Next hardware effect">
+                      Next (+1)
+                    </button>
+                  </div>
+                  <div class="wled-input-row effect-save-row">
+                    <input
+                      id="ble-effect-name"
+                      class="wled-host-input"
+                      type="text"
+                      maxlength="40"
+                      placeholder="Favorite name (e.g. Rainbow Stream)"
+                      aria-label="Favorite effect name"
+                    />
+                    <button id="ble-effect-save" type="button" class="scan-ble-btn">
+                      Save
+                    </button>
+                  </div>
+                  <div id="ble-effect-favorites" class="effect-favorites-list" aria-label="Saved favorite effects"></div>
+                </div>
+
                 <div class="control-group ble-raw-group">
                   <div class="control-label-row">
                     <label class="control-label" for="ble-raw-input">Raw Hex Probe</label>

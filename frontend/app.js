@@ -1939,3 +1939,109 @@
   connectStream();
   requestAnimationFrame(tickPlaybackClock);
 })();
+
+/* ==========================================================================
+   Hardware Effect Explorer & Favorites (MELK-OA10 42)
+   ========================================================================== */
+(() => {
+  const badgeEl = document.getElementById("ble-effect-badge");
+  const indexEl = document.getElementById("ble-effect-index");
+  const prevBtn = document.getElementById("ble-effect-prev");
+  const nextBtn = document.getElementById("ble-effect-next");
+  const nameInput = document.getElementById("ble-effect-name");
+  const saveBtn = document.getElementById("ble-effect-save");
+  const favListEl = document.getElementById("ble-effect-favorites");
+
+  if (!badgeEl || !prevBtn || !nextBtn || !saveBtn || !favListEl) return;
+
+  let currentHex = "87";
+  const speedHex = "50";
+
+  function updateBadge(hexStr) {
+    currentHex = hexStr.toUpperCase().replace(/^0X/, "").padStart(2, "0");
+    const num = parseInt(currentHex, 16);
+    badgeEl.textContent = `0x${currentHex}`;
+    if (indexEl && !Number.isNaN(num)) {
+      indexEl.textContent = `${num + 1} / 213`;
+    }
+  }
+
+  async function stepEffect(delta, targetHex = currentHex, targetSpeed = speedHex) {
+    try {
+      const res = await fetch("/api/ble/effects/step", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ delta, current_hex: targetHex, speed_hex: targetSpeed }),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.mode_hex) updateBadge(data.mode_hex);
+    } catch {
+      // ignore network errors
+    }
+  }
+
+  function renderFavorites(favorites) {
+    favListEl.innerHTML = "";
+    for (const fav of favorites || []) {
+      const pill = document.createElement("div");
+      pill.className = "effect-fav-pill";
+      pill.title = `Apply 0x${fav.mode_hex}`;
+
+      const label = document.createElement("span");
+      label.textContent = `${fav.name} (0x${fav.mode_hex})`;
+      label.addEventListener("click", () => stepEffect(0, fav.mode_hex, fav.speed_hex || speedHex));
+
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "effect-fav-del";
+      del.textContent = "×";
+      del.title = `Remove ${fav.name}`;
+      del.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const res = await fetch(`/api/ble/effects/favorites/${encodeURIComponent(fav.name)}`, {
+          method: "DELETE",
+        });
+        if (res.ok) {
+          const data = await res.json();
+          renderFavorites(data.favorites);
+        }
+      });
+
+      pill.appendChild(label);
+      pill.appendChild(del);
+      favListEl.appendChild(pill);
+    }
+  }
+
+  async function loadFavorites() {
+    try {
+      const res = await fetch("/api/ble/effects/favorites");
+      if (!res.ok) return;
+      const data = await res.json();
+      renderFavorites(data.favorites);
+    } catch {
+      // ignore
+    }
+  }
+
+  prevBtn.addEventListener("click", () => stepEffect(-1));
+  nextBtn.addEventListener("click", () => stepEffect(1));
+
+  saveBtn.addEventListener("click", async () => {
+    const name = (nameInput?.value || "").trim() || `Effect 0x${currentHex}`;
+    const res = await fetch("/api/ble/effects/favorites", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, mode_hex: currentHex, speed_hex: speedHex }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      renderFavorites(data.favorites);
+      if (nameInput) nameInput.value = "";
+    }
+  });
+
+  updateBadge(currentHex);
+  loadFavorites();
+})();
