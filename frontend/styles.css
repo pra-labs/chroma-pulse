@@ -1175,6 +1175,31 @@ input:focus-visible,
   transform: rotate(180deg);
 }
 
+.dock-body {
+  max-height: calc(100vh - 380px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+.dock-body::-webkit-scrollbar {
+  width: 5px;
+}
+
+.dock-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.dock-body::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+}
+
+.dock-body::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.35);
+}
+
 .dock-body[hidden] {
   display: none;
 }

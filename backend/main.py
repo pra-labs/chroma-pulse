@@ -75,6 +75,7 @@ class SCKConfigPayload(BaseModel):
     target_type: Optional[str] = None
     target_id: Optional[Union[str, int]] = None
     fps: Optional[int] = Field(default=None, ge=1, le=60)
+    preview_capture: Optional[bool] = None
 
 
 class PlaybackPayload(BaseModel):
@@ -1113,35 +1114,45 @@ sck_manager = SCKManager(on_frame=_on_sck_frame)
 
 
 async def _sync_sck_lifecycle() -> None:
-    """Start sck_manager only when source_mode == 'sck_live' and player_state == 'playing'."""
-    should_run = (
-        state.source_mode == "sck_live"
-        and state.track.get("player_state") == "playing"
+    """Start sck_manager only when playing (or preview_capture) in sck_live or beat_sync."""
+    is_playing = state.track.get("player_state") == "playing"
+    preview_capture = bool(state.sck_status.get("preview_capture"))
+    need_video = state.source_mode == "sck_live" and (is_playing or preview_capture)
+    need_audio = (
+        not need_video
+        and state.light_motion == "beat_sync"
+        and (is_playing or preview_capture)
     )
+    should_run = need_video or need_audio
+    desired_mode = "both" if need_video else "audio"
     target_type = state.sck_status.get("target_type") or "display"
     target_id = state.sck_status.get("target")
     fps = state.sck_status.get("fps") or 15
 
     if should_run:
-        if not state.sck_status.get("running"):
+        if not state.sck_status.get("running") or state.sck_status.get("mode") != desired_mode:
             await sck_manager.start(
-                mode="both",
+                mode=desired_mode,
                 source_type=target_type,
                 source_id=target_id,
             )
             state.sck_status = {
                 "running": True,
+                "mode": desired_mode,
                 "target": target_id,
                 "target_type": target_type,
                 "fps": fps,
+                "preview_capture": preview_capture,
             }
     elif state.sck_status.get("running"):
         await sck_manager.stop()
         state.sck_status = {
             "running": False,
+            "mode": None,
             "target": target_id,
             "target_type": target_type,
             "fps": fps,
+            "preview_capture": preview_capture,
         }
 
 
@@ -1167,16 +1178,92 @@ async def post_sck_config(payload: SCKConfigPayload) -> dict[str, Any]:
     async with state._lock:
         if payload.source_mode is not None:
             state.source_mode = payload.source_mode
-        if payload.target_id is not None or payload.target_type is not None or payload.fps is not None:
+        if (
+            payload.target_id is not None
+            or payload.target_type is not None
+            or payload.fps is not None
+            or payload.preview_capture is not None
+        ):
             state.sck_status = {
                 "running": bool(state.sck_status.get("running")),
+                "mode": state.sck_status.get("mode"),
                 "target": payload.target_id if payload.target_id is not None else state.sck_status.get("target"),
                 "target_type": payload.target_type or state.sck_status.get("target_type") or "display",
                 "fps": payload.fps or state.sck_status.get("fps") or 15,
+                "preview_capture": (
+                    payload.preview_capture
+                    if payload.preview_capture is not None
+                    else bool(state.sck_status.get("preview_capture"))
+                ),
             }
         await _sync_sck_lifecycle()
         state.broadcast()
         return state.snapshot()
+
+
+CONFIG_PATH = Path.home() / "Library" / "Application Support" / "ChromaPulse" / "config.json"
+
+
+def _load_app_config() -> dict[str, Any]:
+    try:
+        if CONFIG_PATH.exists():
+            return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    return {}
+
+
+def _save_app_config(cfg: dict[str, Any]) -> None:
+    CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    CONFIG_PATH.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+
+
+class FavoriteEffectPayload(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    mode_hex: str = Field(min_length=1, max_length=6)
+    speed_hex: str = Field(default="50", min_length=1, max_length=6)
+
+
+class StepEffectPayload(BaseModel):
+    delta: int = Field(ge=-213, le=213)
+    current_hex: str = Field(default="87")
+    speed_hex: str = Field(default="50")
+
+
+@app.get("/api/ble/effects/favorites")
+async def get_favorite_effects() -> dict[str, Any]:
+    cfg = _load_app_config()
+    return {"favorites": cfg.get("favorite_effects", [])}
+
+
+@app.post("/api/ble/effects/favorites")
+async def add_favorite_effect(payload: FavoriteEffectPayload) -> dict[str, Any]:
+    cfg = _load_app_config()
+    favs = [f for f in cfg.get("favorite_effects", []) if f.get("name") != payload.name]
+    mode_clean = payload.mode_hex.upper().replace("0X", "").zfill(2)
+    speed_clean = payload.speed_hex.upper().replace("0X", "").zfill(2)
+    favs.append({"name": payload.name.strip(), "mode_hex": mode_clean, "speed_hex": speed_clean})
+    cfg["favorite_effects"] = favs
+    _save_app_config(cfg)
+    return {"ok": True, "favorites": favs}
+
+
+@app.delete("/api/ble/effects/favorites/{name}")
+async def delete_favorite_effect(name: str) -> dict[str, Any]:
+    cfg = _load_app_config()
+    favs = [f for f in cfg.get("favorite_effects", []) if f.get("name") != name]
+    cfg["favorite_effects"] = favs
+    _save_app_config(cfg)
+    return {"ok": True, "favorites": favs}
+
+
+@app.post("/api/ble/effects/step")
+async def step_ble_effect(payload: StepEffectPayload) -> dict[str, Any]:
+    cur = int(payload.current_hex.replace("0x", "").replace("0X", ""), 16)
+    nxt = (cur + payload.delta) % 213  # 0x00 - 0xD4
+    spd = int(payload.speed_hex.replace("0x", "").replace("0X", ""), 16)
+    ok = await ble_manager.set_effect(nxt, spd)
+    return {"ok": ok, "mode_hex": f"{nxt:02X}", "speed_hex": f"{spd:02X}"}
 
 
 if FRONTEND_DIR.exists():

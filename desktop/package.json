@@ -1,6 +1,6 @@
 {
   "name": "chroma-pulse",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "productName": "ChromaPulse",
   "description": "Native macOS desktop wrapper for ChromaPulse",
   "main": "main.js",

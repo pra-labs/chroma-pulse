@@ -218,3 +218,41 @@ class WLEDManager:
             except OSError:
                 pass
         return await self.fade_rgb(cr, cg, cb, duration_ms=0)
+
+    async def set_gradient(
+        self,
+        colors: list[tuple[int, int, int]],
+        phase: float = 0.0,
+        brightness_scale: float = 1.0,
+    ) -> bool:
+        """Stream a smooth multi-zone spatial gradient across all LEDs via WLED UDP DRGB."""
+        if not self._enabled or not self._host or not colors:
+            return False
+        if len(colors) == 1:
+            r, g, b = colors[0]
+            return await self.set_rgb(int(r * brightness_scale), int(g * brightness_scale), int(b * brightness_scale))
+
+        if self._resolved_ip and self._udp_sock is not None:
+            import math
+            n = max(1, self._led_count)
+            k = len(colors)
+            scale = max(0.0, min(1.0, float(brightness_scale)))
+            buf = bytearray([2, 2])
+            for i in range(n):
+                t = ((i / max(1, n - 1)) + phase) % 1.0
+                pos = t * (k - 1)
+                idx0 = int(pos) % k
+                idx1 = (idx0 + 1) % k
+                frac = 0.5 - 0.5 * math.cos(math.pi * (pos - int(pos)))
+                c0, c1 = colors[idx0], colors[idx1]
+                r = max(0, min(255, int((c0[0] + (c1[0] - c0[0]) * frac) * scale)))
+                g = max(0, min(255, int((c0[1] + (c1[1] - c0[1]) * frac) * scale)))
+                b = max(0, min(255, int((c0[2] + (c1[2] - c0[2]) * frac) * scale)))
+                buf.extend((r, g, b))
+            try:
+                self._udp_sock.sendto(bytes(buf), (self._resolved_ip, WLED_UDP_PORT))
+                return True
+            except OSError:
+                pass
+        r, g, b = colors[0]
+        return await self.fade_rgb(int(r * brightness_scale), int(g * brightness_scale), int(b * brightness_scale), duration_ms=0)
