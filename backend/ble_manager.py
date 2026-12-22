@@ -43,6 +43,22 @@ def load_ble_config() -> tuple[bool, Optional[dict[str, str]]]:
         return (False, None)
 
 
+def load_extra_ble_devices() -> list[dict[str, str]]:
+    """Load additional BLE lights from config.json key `extra_ble_devices` ([{uuid, name}, ...])."""
+    try:
+        if not CONFIG_PATH.exists():
+            return []
+        data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        out: list[dict[str, str]] = []
+        for item in data.get("extra_ble_devices") or []:
+            if isinstance(item, dict) and isinstance(item.get("uuid"), str) and item["uuid"].strip():
+                out.append({"uuid": item["uuid"].strip(), "name": str(item.get("name") or "BLE Light").strip()})
+        return out
+    except Exception as exc:
+        logger.warning("Failed to load extra BLE devices: %s", exc)
+        return []
+
+
 def save_ble_config(ble_enabled: bool, selected_device: Optional[dict[str, str]]) -> None:
     """Persist BLE enabled flag and selected_device to config.json."""
     try:
@@ -378,3 +394,85 @@ class BLEManager:
         except ValueError:
             return False
         return await self.send_command(f"RAW {cleaned.upper()}")
+
+
+class BLEFanout:
+    """Drives several BLE lights as one: commands go to every member, status is 'connected' if any member is.
+
+    The primary member (the selected device) owns the status callback and the scan/configure API.
+    """
+
+    def __init__(self, members: list[BLEManager]) -> None:
+        self._members = members
+
+    @property
+    def primary(self) -> BLEManager:
+        return self._members[0]
+
+    @property
+    def status(self) -> BleStatus:
+        if any(m.status == "connected" for m in self._members):
+            return "connected"
+        return self.primary.status
+
+    @property
+    def detail(self) -> str:
+        return self.primary.detail
+
+    async def _broadcast_bool(self, method: str, *args: Any) -> bool:
+        results = await asyncio.gather(*(getattr(m, method)(*args) for m in self._members))
+        return any(results)
+
+    async def _broadcast_none(self, method: str) -> None:
+        await asyncio.gather(*(getattr(m, method)() for m in self._members))
+
+    async def start(self) -> None:
+        await self._broadcast_none("start")
+
+    async def stop(self) -> None:
+        await self._broadcast_none("stop")
+
+    async def shutdown_with_off(self) -> None:
+        await self._broadcast_none("shutdown_with_off")
+
+    async def configure(
+        self,
+        enabled: bool,
+        device_uuid: Optional[str] = None,
+        device_name: Optional[str] = None,
+    ) -> None:
+        """Reconfigure the primary light; extra lights follow the enabled flag (Visualizer-Only stops them all)."""
+        await self.primary.configure(enabled=enabled, device_uuid=device_uuid, device_name=device_name)
+        await asyncio.gather(
+            *(m.configure(enabled=enabled, device_uuid=m.device_uuid, device_name=m.device_name) for m in self._members[1:])
+        )
+
+    async def scan_devices(self) -> list[dict[str, Any]]:
+        return await self.primary.scan_devices()
+
+    async def reconnect(self) -> bool:
+        return await self._broadcast_bool("reconnect")
+
+    async def turn_on(self) -> bool:
+        return await self._broadcast_bool("turn_on")
+
+    async def turn_off(self) -> bool:
+        return await self._broadcast_bool("turn_off")
+
+    async def set_brightness(self, level: int) -> bool:
+        return await self._broadcast_bool("set_brightness", level)
+
+    async def set_rgb(self, r: int, g: int, b: int) -> bool:
+        return await self._broadcast_bool("set_rgb", r, g, b)
+
+    async def fade_rgb(self, r: int, g: int, b: int, duration_ms: int = 800) -> bool:
+        return await self._broadcast_bool("fade_rgb", r, g, b, duration_ms)
+
+    async def set_effect(self, mode: int, speed: int = 0x50) -> bool:
+        return await self._broadcast_bool("set_effect", mode, speed)
+
+    async def set_speed(self, speed: int) -> bool:
+        return await self._broadcast_bool("set_speed", speed)
+
+    async def send_raw_hex(self, hex_str: str) -> bool:
+        return await self._broadcast_bool("send_raw_hex", hex_str)

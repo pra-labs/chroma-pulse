@@ -16,7 +16,14 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from backend.ble_manager import BLEManager, BleStatus, load_ble_config, save_ble_config
+from backend.ble_manager import (
+    BLEFanout,
+    BLEManager,
+    BleStatus,
+    load_ble_config,
+    load_extra_ble_devices,
+    save_ble_config,
+)
 from backend.color_engine import ColorEngine, DEFAULT_PALETTE, format_swatch, rgb_to_hex
 from backend.lyrics_engine import LyricsEngine
 from backend.media_watcher import MediaWatcher, TrackInfo, control_media, make_track_hash, poll_media
@@ -493,12 +500,21 @@ async def _on_track_change(info: TrackInfo, force_simulated: bool = False) -> No
             state.broadcast()
 
 
-ble_manager = BLEManager(
-    on_status_change=_on_ble_status,
-    device_uuid=state.selected_device["uuid"] if state.selected_device else None,
-    device_name=state.selected_device["name"] if state.selected_device else None,
-    enabled=state.ble_enabled,
-)
+_ble_members = [
+    BLEManager(
+        on_status_change=_on_ble_status,
+        device_uuid=state.selected_device["uuid"] if state.selected_device else None,
+        device_name=state.selected_device["name"] if state.selected_device else None,
+        enabled=state.ble_enabled,
+    )
+]
+_primary_uuid = state.selected_device["uuid"] if state.selected_device else None
+for _extra in load_extra_ble_devices():
+    if _extra["uuid"] != _primary_uuid:
+        _ble_members.append(
+            BLEManager(device_uuid=_extra["uuid"], device_name=_extra["name"], enabled=state.ble_enabled)
+        )
+ble_manager = BLEFanout(_ble_members)
 wled_manager = WLEDManager(
     on_status_change=_on_wled_status,
     host=state.wled_host,
